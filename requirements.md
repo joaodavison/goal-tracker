@@ -12,6 +12,8 @@ O site possui as seguintes páginas: "Gerenciamento", "Visualização", "Resulta
 
 O site deve utilizar um estilo visual unificado, profissional e responsivo.
 
+O cabeçalho deve exibir um ícone de alvo à esquerda do texto "Goal Tracker".
+
 # Usuários
 
 Cada usuário deve possuir: username, idade e avatar.

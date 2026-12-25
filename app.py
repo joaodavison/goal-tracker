@@ -128,7 +128,14 @@ def page(title, content, user=None):
 </head>
 <body>
   <header class="site-header">
-    <a class="brand" href="/">Goal Tracker</a>
+    <a class="brand" href="/">
+      <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"></circle>
+        <circle cx="16" cy="16" r="8" fill="none" stroke="currentColor" stroke-width="2"></circle>
+        <circle cx="16" cy="16" r="3" fill="currentColor"></circle>
+      </svg>
+      <span>Goal Tracker</span>
+    </a>
     {navigation}
     {profile}
   </header>
