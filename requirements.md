@@ -6,24 +6,29 @@ O banco de dados fica no arquivo `goal-tracker.db`, na raiz do projeto.
 
 O servidor web é executado na porta `8082` e vinculado a todas as interfaces da rede local por meio do endereço `0.0.0.0`.
 
-O arquivo `start.bat` e `start.sh` deve iniciar o servidor web e o banco de dados.
+Os arquivos `start.bat` e `start.sh` devem iniciar o servidor web. Na inicialização, o banco de dados e as tabelas devem ser criados caso ainda não existam.
 
 O site possui as seguintes páginas: "Gerenciamento", "Visualização", "Resultados", "Boas metas".
+
+O site deve utilizar um estilo visual unificado, profissional e responsivo.
 
 # Usuários
 
 Cada usuário deve possuir: username, idade e avatar.
 
-O avatar deve ser selecionado a partir de um conjunto de imagens de rostos em baixa resolução.
+O avatar deve ser selecionado entre 20 imagens SVG de 64x64 pixels geradas pelo DiceBear, no estilo Avataaars, com perfis variados de homens, mulheres, meninos e meninas. As imagens devem ser armazenadas localmente no projeto.
 
 Ao entrar no site, o usuário deve ser questionado sobre seu username para realizar o login.
 
+Ao salvar os dados na página "Meu perfil", o usuário deve ser redirecionado para "Boas metas".
+
+O perfil deve ser aberto ao clicar no avatar exibido no cabeçalho; não deve haver um link de texto "Perfil" no cabeçalho.
 
 # Metas
 
 Cada meta deve possuir: owner, título, descrição, ano, status, visibilidade (pública, privada) e pontuação.
 
-A meta deve estar associada a um conjunto de 0 ou mais "steps", em um grupo chamado "Ofensiva", e cada "step"" deve possuir status: Feito, Em andamento, Não iniciado.
+A meta deve estar associada a um conjunto de 0 ou mais "steps", em um grupo chamado "Ofensiva", e cada "step" deve possuir status: Feito, Em andamento, Não iniciado.
 
 A meta deve possuir um status: "Não realizado", "Realizado". 
 
@@ -31,9 +36,19 @@ A meta deve possuir um status: "Não realizado", "Realizado".
 
 Na página de Gerenciamento, o usuário pode visualizar apenas as suas metas (owner = username).
 
-Na página de Gerenciamento, o usuário pode criar, editar ou excluir metas.
+O formulário para criar uma meta deve ficar oculto até o usuário clicar no botão "Criar nova meta".
+
+As metas devem ser exibidas em cards com informações somente para leitura. Cada card deve possuir os botões "Editar" e "Excluir", apresentados juntos.
+
+Ao clicar em "Editar", os campos da meta ficam editáveis; as alterações só devem ser gravadas ao clicar em "Salvar".
 
 Na página de Gerenciamento, o usuário pode adicionar, editar ou remover steps das suas metas.
+
+Os steps devem ser exibidos em tamanho de fonte menor que o título da meta. Seus campos devem ficar somente para leitura; clicar no próprio step abre a edição, e as alterações são gravadas ao clicar em "Salvar". Não deve haver um botão "Editar" separado para o step.
+
+O botão para excluir um step deve ser compacto e exibir somente um X vermelho.
+
+O formulário para adicionar steps deve aparecer apenas após o usuário escolher "Adicionar step".
 
 Na página de Gerenciamento, o usuário pode alterar o status dos steps e das metas.
 
@@ -47,7 +62,7 @@ Na página de Visualização, o usuário pode ver os steps de cada meta, em um g
 
 Na página de Visualização, o usuário pode ver o status de cada step ou meta.
 
-Na página de Visualização, o usuário pode interagir adicionando "likes" de coração ou thumbs-up a steps ou metas, que ficarão visíveis para todos usuários.
+Na página de Visualização, o usuário pode interagir adicionando "likes" de coração ou thumbs-up a steps ou metas. Os botões dessas reações devem exibir os emojis ❤️ e 👍, e as reações devem ficar visíveis para todos os usuários.
 
 Na página de Visualização, o usuário pode interagir adicionando comentários de texto a steps ou metas, que ficarão visíveis para todos usuários.
 

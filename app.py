@@ -1,24 +1,39 @@
 import html
 import http.server
-import os
 import secrets
 import sqlite3
 import urllib.parse
+from contextlib import contextmanager
+from datetime import date
 from http import HTTPStatus
 from pathlib import Path
 
 
+ROOT = Path(__file__).resolve().parent
+STATIC_DIR = ROOT / "static"
+DATABASE_FILE = ROOT / "goal-tracker.db"
 HOST = "0.0.0.0"
 PORT = 8082
-DB_FILE = Path(__file__).resolve().parent / "goal-tracker.db"
-BASE_DIR = Path(__file__).resolve().parent
-AVATARS = [f"avatar-{number}.svg" for number in range(1, 21)]
+AVATARS = tuple(f"avatar-{number}.svg" for number in range(1, 21))
+GOAL_STATUSES = ("Não realizado", "Realizado")
+STEP_STATUSES = ("Não iniciado", "Em andamento", "Feito")
+VISIBILITIES = ("privada", "pública")
+REACTIONS = ("❤️", "👍")
 
 
+@contextmanager
 def database():
-    connection = sqlite3.connect(DB_FILE)
+    connection = sqlite3.connect(DATABASE_FILE, timeout=10)
     connection.row_factory = sqlite3.Row
-    return connection
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def initialize_database():
@@ -71,55 +86,51 @@ def initialize_database():
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(username) REFERENCES users(username)
             );
+            CREATE INDEX IF NOT EXISTS goals_year_status_idx ON goals(year, status);
+            CREATE INDEX IF NOT EXISTS goals_owner_year_idx ON goals(owner, year);
+            CREATE INDEX IF NOT EXISTS steps_goal_idx ON steps(goal_id);
+            CREATE INDEX IF NOT EXISTS comments_target_idx ON comments(target_type, target_id);
+            CREATE INDEX IF NOT EXISTS likes_target_idx ON likes(target_type, target_id);
             """
         )
-        columns = {
-            row["name"]
-            for row in connection.execute("PRAGMA table_info(users)").fetchall()
-        }
-        if "palette" in columns:
-            connection.execute("ALTER TABLE users DROP COLUMN palette")
 
 
-def escape(value):
-    return html.escape(str(value), quote=True)
+def esc(value):
+    return html.escape("" if value is None else str(value), quote=True)
 
 
 def page(title, content, user=None):
-    navigation = ""
     if user:
         navigation = """
-        <nav>
+        <nav aria-label="Navegação principal">
           <a href="/gerenciamento">Gerenciamento</a>
           <a href="/visualizacao">Visualização</a>
           <a href="/resultados">Resultados</a>
           <a href="/boas-metas">Boas metas</a>
-          <a href="/logout" class="logout">Sair</a>
+          <a class="logout" href="/logout">Sair</a>
         </nav>
         """
-    else:
-        navigation = '<nav><a href="/boas-metas">Boas metas</a></nav>'
-    avatar = ""
-    if user:
-        avatar = (
-            f'<a class="header-profile" href="/perfil" title="Meu perfil" '
-            f'aria-label="Abrir meu perfil">'
-            f'<img class="header-avatar" src="/static/avatars/{escape(user["avatar"])}" '
-            f'alt="Avatar de {escape(user["username"])}"></a>'
+        profile = (
+            f'<a class="profile-link" href="/perfil" aria-label="Abrir meu perfil" title="Meu perfil">'
+            f'<img src="/static/avatars/{esc(user["avatar"])}" alt="Avatar de {esc(user["username"])}"></a>'
         )
+    else:
+        navigation = '<nav aria-label="Navegação principal"><a href="/boas-metas">Boas metas</a></nav>'
+        profile = ""
     return f"""<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{escape(title)} - Goal Tracker</title>
+  <meta name="color-scheme" content="light">
+  <title>{esc(title)} · Goal Tracker</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <div class="brand">Goal Tracker</div>
+  <header class="site-header">
+    <a class="brand" href="/">Goal Tracker</a>
     {navigation}
-    {avatar}
+    {profile}
   </header>
   <main>{content}</main>
 </body>
@@ -127,151 +138,218 @@ def page(title, content, user=None):
 
 
 class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
-    server_version = "GoalTracker/1.0"
+    server_version = "GoalTracker"
 
-    def send_html(self, body, status=HTTPStatus.OK):
-        data = body.encode("utf-8")
+    def send_html(self, markup, status=HTTPStatus.OK):
+        body = markup.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(body)
 
-    def do_HEAD(self):
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith("/static/"):
-            self.serve_static(parsed.path)
-            return
-        body = b""
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-
-    def send_redirect(self, location):
+    def redirect(self, location, cookie=None):
         self.send_response(HTTPStatus.SEE_OTHER)
         self.send_header("Location", location)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
 
-    def cookies(self):
-        cookies = {}
-        raw = self.headers.get("Cookie", "")
-        for item in raw.split(";"):
-            if "=" in item:
-                key, value = item.strip().split("=", 1)
-                cookies[key] = value
-        return cookies
+    def error_page(self, message, status=HTTPStatus.BAD_REQUEST, user=None):
+        markup = page("Não foi possível concluir", f'<section class="card"><h1>Não foi possível concluir</h1><p>{esc(message)}</p><a class="button-link" href="/gerenciamento">Voltar</a></section>', user)
+        self.send_html(markup, status)
+
+    def cookie_value(self, name):
+        for item in self.headers.get("Cookie", "").split(";"):
+            key, separator, value = item.strip().partition("=")
+            if separator and key == name:
+                return value
+        return ""
 
     def current_user(self):
-        token = self.cookies().get("session")
+        token = self.cookie_value("session")
         if not token:
             return None
         with database() as connection:
-            row = connection.execute(
+            return connection.execute(
                 """
-                SELECT users.* FROM sessions
+                SELECT users.*
+                FROM sessions
                 JOIN users ON users.username = sessions.username
                 WHERE sessions.token = ?
                 """,
                 (token,),
             ).fetchone()
-            return row
 
-    def form_values(self, length=None):
-        if length is None:
-            length = int(self.headers.get("Content-Length", "0"))
+    def read_form(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > 1_000_000:
+            raise ValueError("O formulário enviado é inválido.")
         raw = self.rfile.read(length).decode("utf-8")
-        values = urllib.parse.parse_qs(raw)
-        return {key: items[-1].strip() for key, items in values.items()}
+        fields = urllib.parse.parse_qs(raw, keep_blank_values=True)
+        return {key: values[-1].strip() for key, values in fields.items()}
 
     def require_user(self):
         user = self.current_user()
         if not user:
-            self.send_redirect("/")
-            return None
+            self.redirect("/")
         return user
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+        path = urllib.parse.urlsplit(self.path).path
         if path.startswith("/static/"):
             self.serve_static(path)
-        elif path == "/":
-            self.login_or_redirect()
-        elif path == "/logout":
-            self.logout()
-        else:
-            user = self.require_user()
-            if not user:
-                return
-            if path == "/perfil":
-                self.profile_page(user)
-            elif path == "/gerenciamento":
-                self.management_page(user)
-            elif path == "/visualizacao":
-                self.visualization_page(user)
-            elif path == "/resultados":
-                self.results_page(user)
-            elif path == "/boas-metas":
-                self.good_goals_page(user)
+            return
+        if path == "/":
+            user = self.current_user()
+            if user:
+                self.redirect("/gerenciamento")
             else:
-                self.send_html(page("Página não encontrada", "<h1>404</h1>", user), HTTPStatus.NOT_FOUND)
+                self.login_page()
+            return
+        if path == "/boas-metas":
+            self.good_goals_page(self.current_user())
+            return
+        if path == "/logout":
+            self.logout()
+            return
 
-    def serve_static(self, path):
-        relative = path.removeprefix("/static/")
-        if "/" in relative:
-            candidate = BASE_DIR / "static" / relative
+        user = self.require_user()
+        if not user:
+            return
+        routes = {
+            "/perfil": self.profile_page,
+            "/gerenciamento": self.management_page,
+            "/visualizacao": self.visualization_page,
+            "/resultados": self.results_page,
+        }
+        handler = routes.get(path)
+        if handler:
+            handler(user)
         else:
-            candidate = BASE_DIR / "static" / relative
-        if not candidate.is_file() or BASE_DIR not in candidate.resolve().parents:
+            self.send_html(page("Página não encontrada", '<section class="card"><h1>Página não encontrada</h1></section>', user), HTTPStatus.NOT_FOUND)
+
+    def do_HEAD(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/static/"):
+            self.serve_static(path, head_only=True)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def serve_static(self, path, head_only=False):
+        relative = urllib.parse.unquote(path.removeprefix("/static/"))
+        candidate = (STATIC_DIR / relative).resolve()
+        static_root = STATIC_DIR.resolve()
+        if not candidate.is_relative_to(static_root) or not candidate.is_file():
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         content_types = {
-            ".css": "text/css",
+            ".css": "text/css; charset=utf-8",
             ".svg": "image/svg+xml",
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
         }
-        data = candidate.read_bytes()
+        body = candidate.read_bytes()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_types.get(candidate.suffix, "application/octet-stream"))
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(body)
 
-    def login_or_redirect(self):
-        user = self.current_user()
-        if user:
-            self.send_redirect("/gerenciamento")
-            return
-        content = """
-        <section class="login-card">
-          <h1>Bem-vindo ao Goal Tracker</h1>
-          <p>Digite seu username para entrar.</p>
-          <form method="post" action="/login">
-            <label>Username
-              <input name="username" required maxlength="50" autocomplete="username">
-            </label>
+    def login_page(self, message=""):
+        error = f'<p class="form-error">{esc(message)}</p>' if message else ""
+        content = f"""
+        <section class="login-panel">
+          <p class="eyebrow">Bem-vindo</p>
+          <h1>Defina seus objetivos.</h1>
+          <p class="muted">Entre com seu username para acompanhar metas e celebrar conquistas.</p>
+          {error}
+          <form method="post" action="/login" class="stack-form">
+            <label for="username">Username</label>
+            <input id="username" name="username" maxlength="50" autocomplete="username" required autofocus>
             <button type="submit">Entrar</button>
           </form>
+          <a class="quiet-link" href="/boas-metas">Como criar boas metas</a>
         </section>
         """
         self.send_html(page("Entrar", content))
 
+    def login(self):
+        try:
+            username = self.read_form().get("username", "").strip()
+        except (UnicodeDecodeError, ValueError):
+            self.login_page("Informe um username válido.")
+            return
+        if not username:
+            self.login_page("Informe um username para continuar.")
+            return
+        username = username[:50]
+        token = secrets.token_urlsafe(32)
+        with database() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO users(username, age, avatar) VALUES (?, 0, 'avatar-1.svg')",
+                (username,),
+            )
+            connection.execute(
+                "INSERT INTO sessions(token, username) VALUES (?, ?)",
+                (token, username),
+            )
+        self.redirect("/perfil", f"session={token}; HttpOnly; Path=/; SameSite=Lax")
+
     def logout(self):
-        token = self.cookies().get("session")
+        token = self.cookie_value("session")
         if token:
             with database() as connection:
                 connection.execute("DELETE FROM sessions WHERE token = ?", (token,))
-        self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/")
-        self.send_header("Set-Cookie", "session=; HttpOnly; Path=/; Max-Age=0")
-        self.end_headers()
+        self.redirect("/", "session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax")
+
+    def profile_page(self, user):
+        avatars = "".join(
+            f"""
+            <label class="avatar-choice">
+              <input type="radio" name="avatar" value="{esc(filename)}" {"checked" if user["avatar"] == filename else ""}>
+              <img src="/static/avatars/{esc(filename)}" alt="Avatar {index}">
+              <span>Avatar {index}</span>
+            </label>
+            """
+            for index, filename in enumerate(AVATARS, start=1)
+        )
+        content = f"""
+        <section class="page-heading"><p class="eyebrow">Conta</p><h1>Meu perfil</h1><p class="muted">Atualize seus dados e escolha um avatar.</p></section>
+        <form method="post" action="/perfil" class="card profile-form">
+          <label for="profile-username">Username</label>
+          <input id="profile-username" value="{esc(user["username"])}" disabled>
+          <label for="profile-age">Idade</label>
+          <input id="profile-age" name="age" type="number" min="0" max="120" value="{esc(user["age"] or 0)}" required>
+          <fieldset class="avatar-fieldset"><legend>Escolha seu avatar</legend><div class="avatar-grid">{avatars}</div></fieldset>
+          <button type="submit">Salvar perfil</button>
+        </form>
+        """
+        self.send_html(page("Meu perfil", content, user))
+
+    def update_profile(self, user):
+        try:
+            values = self.read_form()
+            age = int(values.get("age", ""))
+        except (UnicodeDecodeError, ValueError):
+            self.error_page("Informe uma idade válida.", user=user)
+            return
+        avatar = values.get("avatar", "")
+        if not 0 <= age <= 120 or avatar not in AVATARS:
+            self.error_page("Confira a idade e selecione um dos avatares disponíveis.", user=user)
+            return
+        with database() as connection:
+            connection.execute(
+                "UPDATE users SET age = ?, avatar = ? WHERE username = ?",
+                (age, avatar, user["username"]),
+            )
+        self.redirect("/boas-metas")
 
     def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+        path = urllib.parse.urlsplit(self.path).path
         if path == "/login":
             self.login()
             return
@@ -280,593 +358,597 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/perfil":
             self.update_profile(user)
-        elif path == "/metas/criar":
-            self.create_goal(user)
-        elif path.startswith("/metas/") and path.endswith("/editar"):
-            goal_id = path.split("/")[2]
-            self.update_goal(user, int(goal_id))
-        elif path.startswith("/metas/") and path.endswith("/excluir"):
-            goal_id = path.split("/")[2]
-            self.delete_goal(user, int(goal_id))
-        elif path.startswith("/metas/") and "/steps/criar" in path:
-            goal_id = path.split("/")[2]
-            self.create_step(user, int(goal_id))
-        elif path.startswith("/steps/") and path.endswith("/editar"):
-            step_id = path.split("/")[2]
-            self.update_step(user, int(step_id))
-        elif path.startswith("/steps/") and path.endswith("/excluir"):
-            step_id = path.split("/")[2]
-            self.delete_step(user, int(step_id))
-        elif path.startswith("/interacao/"):
-            self.interact(user, path)
-        else:
-            self.send_html(page("Página não encontrada", "<h1>404</h1>", user), HTTPStatus.NOT_FOUND)
-
-    def login(self):
-        values = self.form_values()
-        username = values.get("username", "").strip()
-        if not username:
-            self.send_redirect("/")
             return
-        with database() as connection:
-            user = connection.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-            if not user:
-                connection.execute(
-                    "INSERT INTO users(username, age, avatar) VALUES (?, 0, 'avatar-1.svg')",
-                    (username,),
-                )
-            token = secrets.token_hex(32)
-            connection.execute("INSERT INTO sessions(token, username) VALUES (?, ?)", (token, username))
-        self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/perfil")
-        self.send_header("Set-Cookie", f"session={token}; HttpOnly; Path=/; SameSite=Lax")
-        self.end_headers()
+        if path == "/metas/criar":
+            self.create_goal(user)
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "metas" and parts[2] in ("editar", "excluir"):
+            goal_id = self.parse_id(parts[1])
+            if goal_id is None:
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+            elif parts[2] == "editar":
+                self.update_goal(user, goal_id)
+            else:
+                self.delete_goal(user, goal_id)
+            return
+        if len(parts) == 4 and parts[0] == "metas" and parts[2:4] == ["steps", "criar"]:
+            goal_id = self.parse_id(parts[1])
+            if goal_id is None:
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+            else:
+                self.create_step(user, goal_id)
+            return
+        if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("editar", "excluir"):
+            step_id = self.parse_id(parts[1])
+            if step_id is None:
+                self.error_page("Step não encontrado.", HTTPStatus.NOT_FOUND, user)
+            elif parts[2] == "editar":
+                self.update_step(user, step_id)
+            else:
+                self.delete_step(user, step_id)
+            return
+        if len(parts) == 4 and parts[0] == "interacao":
+            self.interact(user, parts[1], self.parse_id(parts[2]), parts[3])
+            return
+        self.send_html(page("Página não encontrada", '<section class="card"><h1>Página não encontrada</h1></section>', user), HTTPStatus.NOT_FOUND)
 
-    def profile_page(self, user):
-        avatar_options = "".join(
-            f'<label class="avatar-option"><input type="radio" name="avatar" value="{escape(name)}" '
-            f'{"checked" if name == user["avatar"] else ""}><img src="/static/avatars/{escape(name)}" alt="Avatar"></label>'
-            for name in AVATARS
-        )
-        content = f"""
-        <section>
-          <h1>Meu perfil</h1>
-          <form method="post" action="/perfil" class="card form-grid">
-            <label>Username
-              <input value="{escape(user["username"])}" disabled>
-            </label>
-            <label>Idade
-              <input name="age" type="number" min="0" max="120" value="{escape(user["age"] or 0)}" required>
-            </label>
-            <fieldset class="avatar-fieldset"><legend>Avatar</legend><div class="avatar-grid">{avatar_options}</div></fieldset>
-            <button type="submit">Salvar perfil</button>
-          </form>
-        </section>
-        """
-        self.send_html(page("Perfil", content, user))
-
-    def update_profile(self, user):
-        values = self.form_values()
+    @staticmethod
+    def parse_id(value):
         try:
-            age = int(values.get("age", "0"))
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number > 0 else None
+
+    def parse_goal_fields(self, values, current=None):
+        title = values.get("title", "").strip()
+        description = values.get("description", "").strip()
+        try:
+            year = int(values.get("year", ""))
+            score = int(values.get("score", ""))
         except ValueError:
-            age = 0
-        avatar = values.get("avatar", "avatar-1.svg")
-        if avatar not in AVATARS:
-            avatar = "avatar-1.svg"
-        with database() as connection:
-            connection.execute(
-                "UPDATE users SET age = ?, avatar = ? WHERE username = ?",
-                (age, avatar, user["username"]),
-            )
-        self.send_redirect("/boas-metas")
-
-    def management_page(self, user):
-        with database() as connection:
-            goals = connection.execute(
-                "SELECT * FROM goals WHERE owner = ? ORDER BY year DESC, title",
-                (user["username"],),
-            ).fetchall()
-            goal_cards = []
-            for goal in goals:
-                steps = connection.execute(
-                    "SELECT * FROM steps WHERE goal_id = ? ORDER BY id",
-                    (goal["id"],),
-                ).fetchall()
-                step_rows = ""
-                for step in steps:
-                    step_rows += f"""
-                    <li class="step-row">
-                      <div class="step-summary">
-                        <strong>{escape(step["title"])}</strong>
-                        <span class="badge">{escape(step["status"])}</span>
-                      </div>
-                      <div class="step-actions">
-                        <details class="step-edit">
-                          <summary class="action-button">Editar</summary>
-                          <form method="post" action="/steps/{step["id"]}/editar" class="inline-form">
-                            <label>Step<input name="title" value="{escape(step["title"])}" required></label>
-                            <label>Status<select name="status">{self.status_options(step["status"])}</select></label>
-                            <button type="submit">Salvar</button>
-                          </form>
-                        </details>
-                        <form method="post" action="/steps/{step["id"]}/excluir">
-                          <button type="submit" class="danger" onclick="return confirm('Excluir este step?')">Excluir</button>
-                        </form>
-                      </div>
-                    </li>
-                    """
-                goal_cards.append(
-                    f"""
-                    <article class="card goal-card">
-                      <div class="goal-card-header">
-                        <div>
-                          <h2>{escape(goal["title"])}</h2>
-                          <p class="goal-description-text">{escape(goal["description"]) or "Sem descrição."}</p>
-                        </div>
-                        <div class="goal-actions">
-                          <form method="post" action="/metas/{goal["id"]}/excluir">
-                            <button type="submit" class="danger" onclick="return confirm('Excluir esta meta?')">Excluir</button>
-                          </form>
-                        </div>
-                      </div>
-                      <div class="goal-metadata">
-                        <span><strong>Ano:</strong> {escape(goal["year"])}</span>
-                        <span><strong>Pontuação:</strong> {escape(goal["score"])}</span>
-                        <span><strong>Visibilidade:</strong> {escape(goal["visibility"])}</span>
-                        <span><strong>Status:</strong> <span class="badge">{escape(goal["status"])}</span></span>
-                      </div>
-                      <details class="goal-edit">
-                        <summary class="action-button">Editar</summary>
-                        <form method="post" action="/metas/{goal["id"]}/editar" class="goal-form">
-                          <label class="goal-title">Título<input name="title" value="{escape(goal["title"])}" required></label>
-                          <label class="goal-description">Descrição<textarea name="description" rows="3">{escape(goal["description"])}</textarea></label>
-                          <label>Ano<input name="year" type="number" min="1" max="9999" value="{escape(goal["year"])}" required></label>
-                          <label>Pontuação<input name="score" type="number" value="{escape(goal["score"])}" required></label>
-                          <label>Visibilidade
-                            <select name="visibility">
-                              <option value="pública" {"selected" if goal["visibility"] == "pública" else ""}>Pública</option>
-                              <option value="privada" {"selected" if goal["visibility"] == "privada" else ""}>Privada</option>
-                            </select>
-                          </label>
-                          <label>Status
-                            <select name="status">
-                              <option value="Não realizado" {"selected" if goal["status"] == "Não realizado" else ""}>Não realizado</option>
-                              <option value="Realizado" {"selected" if goal["status"] == "Realizado" else ""}>Realizado</option>
-                            </select>
-                          </label>
-                          <button type="submit">Salvar</button>
-                        </form>
-                      </details>
-                      <h3>Ofensiva</h3>
-                      <ul class="step-list">{step_rows}</ul>
-                      <details class="add-step-panel">
-                        <summary class="action-button">Adicionar step</summary>
-                        <form method="post" action="/metas/{goal["id"]}/steps/criar" class="inline-form">
-                          <label>Step<input name="title" placeholder="Nome do step" required></label>
-                          <label>Status<select name="status">{self.status_options("Não iniciado")}</select></label>
-                          <button type="submit">Adicionar</button>
-                        </form>
-                      </details>
-                    </article>
-                    """
-                )
-        content = f"""
-        <section>
-          <h1>Gerenciamento</h1>
-          <details class="new-goal-panel">
-            <summary>Criar nova meta</summary>
-            <article class="card">
-              <form method="post" action="/metas/criar" class="goal-form">
-                <label class="goal-title">Título<input name="title" required></label>
-                <label class="goal-description">Descrição<textarea name="description" rows="3"></textarea></label>
-                <label>Ano<input name="year" type="number" min="1" max="9999" value="2026" required></label>
-                <label>Pontuação<input name="score" type="number" value="0" required></label>
-                <label>Visibilidade
-                  <select name="visibility"><option value="privada">Privada</option><option value="pública">Pública</option></select>
-                </label>
-                <label>Status
-                  <select name="status"><option value="Não realizado">Não realizado</option><option value="Realizado">Realizado</option></select>
-                </label>
-                <button type="submit">Criar meta</button>
-              </form>
-            </article>
-          </details>
-          <div class="goal-grid">{''.join(goal_cards)}</div>
-        </section>
-        """
-        self.send_html(page("Gerenciamento", content, user))
-
-    def status_options(self, selected):
-        return "".join(
-            f'<option value="{escape(status)}" {"selected" if status == selected else ""}>{escape(status)}</option>'
-            for status in ("Feito", "Em andamento", "Não iniciado")
-        )
+            raise ValueError("Ano e pontuação devem ser números inteiros.") from None
+        status = values.get("status", "")
+        visibility = values.get("visibility", "")
+        if not title:
+            raise ValueError("O título da meta é obrigatório.")
+        if not 1 <= year <= 9999:
+            raise ValueError("Informe um ano válido.")
+        if status not in GOAL_STATUSES or visibility not in VISIBILITIES:
+            raise ValueError("Selecione um status e uma visibilidade válidos.")
+        return title, description, year, status, visibility, score
 
     def create_goal(self, user):
-        values = self.form_values()
-        title = values.get("title", "").strip()
-        if not title:
-            self.send_redirect("/gerenciamento")
+        try:
+            values = self.read_form()
+            goal = self.parse_goal_fields(values)
+        except (UnicodeDecodeError, ValueError) as error:
+            self.error_page(str(error), user=user)
             return
-        year = self.valid_year(values.get("year"))
-        score = self.valid_score(values.get("score"))
-        visibility = values.get("visibility", "privada")
-        if visibility not in ("pública", "privada"):
-            visibility = "privada"
-        status = values.get("status", "Não realizado")
-        if status not in ("Não realizado", "Realizado"):
-            status = "Não realizado"
+        title, description, year, status, visibility, score = goal
         with database() as connection:
             connection.execute(
-                "INSERT INTO goals(owner, title, description, year, status, visibility, score) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user["username"], title, values.get("description", ""), year, status, visibility, score),
+                """
+                INSERT INTO goals(owner, title, description, year, status, visibility, score)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (user["username"], title, description, year, status, visibility, score),
             )
-        self.send_redirect("/gerenciamento")
+        self.redirect("/gerenciamento")
 
     def update_goal(self, user, goal_id):
-        values = self.form_values()
+        try:
+            values = self.read_form()
+            fields = self.parse_goal_fields(values)
+        except (UnicodeDecodeError, ValueError) as error:
+            self.error_page(str(error), user=user)
+            return
+        title, description, year, status, visibility, score = fields
         with database() as connection:
             goal = connection.execute(
-                "SELECT * FROM goals WHERE id = ? AND owner = ?", (goal_id, user["username"])
+                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                (goal_id, user["username"]),
             ).fetchone()
             if not goal:
-                self.send_redirect("/gerenciamento")
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
                 return
-            title = values.get("title", "").strip()
-            if not title:
-                title = goal["title"]
-            visibility = values.get("visibility", goal["visibility"])
-            if visibility not in ("pública", "privada"):
-                visibility = goal["visibility"]
-            status = values.get("status", goal["status"])
-            if status not in ("Não realizado", "Realizado"):
-                status = goal["status"]
-            steps = connection.execute("SELECT status FROM steps WHERE goal_id = ?", (goal_id,)).fetchall()
-            if steps and not all(step["status"] == "Feito" for step in steps):
-                status = "Não realizado"
-            elif steps and all(step["status"] == "Feito" for step in steps):
-                status = "Realizado"
+            steps = connection.execute(
+                "SELECT status FROM steps WHERE goal_id = ?",
+                (goal_id,),
+            ).fetchall()
+            if steps:
+                status = "Realizado" if all(step["status"] == "Feito" for step in steps) else "Não realizado"
             connection.execute(
-                """UPDATE goals SET title = ?, description = ?, year = ?, status = ?, visibility = ?, score = ?
-                   WHERE id = ?""",
-                (
-                    title,
-                    values.get("description", ""),
-                    self.valid_year(values.get("year"), goal["year"]),
-                    status,
-                    visibility,
-                    self.valid_score(values.get("score"), goal["score"]),
-                    goal_id,
-                ),
+                """
+                UPDATE goals
+                SET title = ?, description = ?, year = ?, status = ?, visibility = ?, score = ?
+                WHERE id = ? AND owner = ?
+                """,
+                (title, description, year, status, visibility, score, goal_id, user["username"]),
             )
-        self.send_redirect("/gerenciamento")
+        self.redirect("/gerenciamento")
 
     def delete_goal(self, user, goal_id):
         with database() as connection:
+            goal = connection.execute(
+                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                (goal_id, user["username"]),
+            ).fetchone()
+            if not goal:
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+                return
+            step_ids = [
+                row["id"]
+                for row in connection.execute("SELECT id FROM steps WHERE goal_id = ?", (goal_id,))
+            ]
             connection.execute("DELETE FROM likes WHERE target_type = 'goal' AND target_id = ?", (goal_id,))
             connection.execute("DELETE FROM comments WHERE target_type = 'goal' AND target_id = ?", (goal_id,))
-            connection.execute(
-                "DELETE FROM likes WHERE target_type = 'step' AND target_id IN (SELECT id FROM steps WHERE goal_id = ?)",
-                (goal_id,),
-            )
-            connection.execute(
-                "DELETE FROM comments WHERE target_type = 'step' AND target_id IN (SELECT id FROM steps WHERE goal_id = ?)",
-                (goal_id,),
-            )
-            connection.execute("DELETE FROM goals WHERE id = ? AND owner = ?", (goal_id, user["username"]))
-        self.send_redirect("/gerenciamento")
+            for step_id in step_ids:
+                connection.execute(
+                    "DELETE FROM likes WHERE target_type = 'step' AND target_id = ?",
+                    (step_id,),
+                )
+                connection.execute(
+                    "DELETE FROM comments WHERE target_type = 'step' AND target_id = ?",
+                    (step_id,),
+                )
+            connection.execute("DELETE FROM goals WHERE id = ?", (goal_id,))
+        self.redirect("/gerenciamento")
 
     def create_step(self, user, goal_id):
-        values = self.form_values()
-        title = values.get("title", "").strip()
-        if not title:
-            self.send_redirect("/gerenciamento")
+        try:
+            values = self.read_form()
+        except (UnicodeDecodeError, ValueError) as error:
+            self.error_page(str(error), user=user)
             return
-        status = values.get("status", "Não iniciado")
-        if status not in ("Feito", "Em andamento", "Não iniciado"):
-            status = "Não iniciado"
+        title = values.get("title", "").strip()
+        status = values.get("status", "")
+        if not title or status not in STEP_STATUSES:
+            self.error_page("Informe o nome do step e selecione um status válido.", user=user)
+            return
         with database() as connection:
-            owner = connection.execute("SELECT owner FROM goals WHERE id = ?", (goal_id,)).fetchone()
-            if owner and owner["owner"] == user["username"]:
-                connection.execute("INSERT INTO steps(goal_id, title, status) VALUES (?, ?, ?)", (goal_id, title, status))
-                self.refresh_goal_status(connection, goal_id)
-        self.send_redirect("/gerenciamento")
+            goal = connection.execute(
+                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                (goal_id, user["username"]),
+            ).fetchone()
+            if not goal:
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+                return
+            connection.execute(
+                "INSERT INTO steps(goal_id, title, status) VALUES (?, ?, ?)",
+                (goal_id, title, status),
+            )
+            self.refresh_goal_status(connection, goal_id)
+        self.redirect("/gerenciamento")
 
     def update_step(self, user, step_id):
-        values = self.form_values()
+        try:
+            values = self.read_form()
+        except (UnicodeDecodeError, ValueError) as error:
+            self.error_page(str(error), user=user)
+            return
+        title = values.get("title", "").strip()
+        status = values.get("status", "")
+        if not title or status not in STEP_STATUSES:
+            self.error_page("Informe o nome do step e selecione um status válido.", user=user)
+            return
         with database() as connection:
             step = connection.execute(
                 """
-                SELECT steps.*, goals.owner AS owner FROM steps
-                JOIN goals ON goals.id = steps.goal_id
-                WHERE steps.id = ?
+                SELECT steps.id, steps.goal_id
+                FROM steps JOIN goals ON goals.id = steps.goal_id
+                WHERE steps.id = ? AND goals.owner = ?
                 """,
-                (step_id,),
+                (step_id, user["username"]),
             ).fetchone()
-            if not step or step["owner"] != user["username"]:
-                self.send_redirect("/gerenciamento")
+            if not step:
+                self.error_page("Step não encontrado.", HTTPStatus.NOT_FOUND, user)
                 return
-            title = values.get("title", "").strip() or step["title"]
-            status = values.get("status", step["status"])
-            if status not in ("Feito", "Em andamento", "Não iniciado"):
-                status = step["status"]
-            connection.execute("UPDATE steps SET title = ?, status = ? WHERE id = ?", (title, status, step_id))
+            connection.execute(
+                "UPDATE steps SET title = ?, status = ? WHERE id = ?",
+                (title, status, step_id),
+            )
             self.refresh_goal_status(connection, step["goal_id"])
-        self.send_redirect("/gerenciamento")
+        self.redirect("/gerenciamento")
 
     def delete_step(self, user, step_id):
         with database() as connection:
             step = connection.execute(
                 """
-                SELECT steps.*, goals.owner AS owner FROM steps
-                JOIN goals ON goals.id = steps.goal_id
+                SELECT steps.id, steps.goal_id
+                FROM steps JOIN goals ON goals.id = steps.goal_id
+                WHERE steps.id = ? AND goals.owner = ?
+                """,
+                (step_id, user["username"]),
+            ).fetchone()
+            if not step:
+                self.error_page("Step não encontrado.", HTTPStatus.NOT_FOUND, user)
+                return
+            connection.execute(
+                "DELETE FROM likes WHERE target_type = 'step' AND target_id = ?",
+                (step_id,),
+            )
+            connection.execute(
+                "DELETE FROM comments WHERE target_type = 'step' AND target_id = ?",
+                (step_id,),
+            )
+            connection.execute("DELETE FROM steps WHERE id = ?", (step_id,))
+            self.refresh_goal_status(connection, step["goal_id"])
+        self.redirect("/gerenciamento")
+
+    @staticmethod
+    def refresh_goal_status(connection, goal_id):
+        steps = connection.execute(
+            "SELECT status FROM steps WHERE goal_id = ?",
+            (goal_id,),
+        ).fetchall()
+        if steps:
+            status = "Realizado" if all(step["status"] == "Feito" for step in steps) else "Não realizado"
+            connection.execute("UPDATE goals SET status = ? WHERE id = ?", (status, goal_id))
+
+    @staticmethod
+    def options(values, selected):
+        return "".join(
+            f'<option value="{esc(value)}" {"selected" if value == selected else ""}>{esc(value)}</option>'
+            for value in values
+        )
+
+    def management_page(self, user):
+        with database() as connection:
+            goals = connection.execute(
+                "SELECT * FROM goals WHERE owner = ? ORDER BY year DESC, title COLLATE NOCASE",
+                (user["username"],),
+            ).fetchall()
+            cards = [self.management_goal_card(connection, goal) for goal in goals]
+        content = f"""
+        <section class="page-heading">
+          <p class="eyebrow">Seu planejamento</p>
+          <h1>Gerenciamento</h1>
+          <p class="muted">Organize metas e acompanhe cada passo da sua ofensiva.</p>
+        </section>
+        <details class="create-goal">
+          <summary class="button-link">Criar nova meta</summary>
+          <form method="post" action="/metas/criar" class="card goal-form">
+            <label class="goal-title">Título<input name="title" required maxlength="200"></label>
+            <label class="goal-description">Descrição<textarea name="description" rows="3" maxlength="2000"></textarea></label>
+            <label>Ano<input name="year" type="number" min="1" max="9999" value="{date.today().year}" required></label>
+            <label>Pontuação<input name="score" type="number" value="0" required></label>
+            <label>Visibilidade<select name="visibility">{self.options(VISIBILITIES, "privada")}</select></label>
+            <label>Status<select name="status">{self.options(GOAL_STATUSES, GOAL_STATUSES[0])}</select></label>
+            <button type="submit">Criar meta</button>
+          </form>
+        </details>
+        <div class="goal-grid">{''.join(cards) if cards else '<div class="empty-state"><h2>Você ainda não tem metas</h2><p>Crie sua primeira meta para começar a acompanhar seu progresso.</p></div>'}</div>
+        """
+        self.send_html(page("Gerenciamento", content, user))
+
+    def management_goal_card(self, connection, goal):
+        steps = connection.execute(
+            "SELECT * FROM steps WHERE goal_id = ? ORDER BY id",
+            (goal["id"],),
+        ).fetchall()
+        step_markup = []
+        for step in steps:
+            step_markup.append(
+                f"""
+                <li class="step-row">
+                  <div class="step-content">
+                    <details class="step-edit">
+                      <summary class="step-summary" aria-label="Editar step: {esc(step["title"])}" title="Clique no step para editar">
+                        <strong>{esc(step["title"])}</strong><span class="badge">{esc(step["status"])}</span>
+                      </summary>
+                      <form method="post" action="/steps/{step["id"]}/editar" class="step-form">
+                        <label>Step<input name="title" value="{esc(step["title"])}" required maxlength="200"></label>
+                        <label>Status<select name="status">{self.options(STEP_STATUSES, step["status"])}</select></label>
+                        <button type="submit">Salvar</button>
+                      </form>
+                    </details>
+                  </div>
+                  <div class="step-actions">
+                    <form method="post" action="/steps/{step["id"]}/excluir">
+                      <button type="submit" class="icon-delete" aria-label="Excluir step: {esc(step["title"])}" title="Excluir step" onclick="return confirm('Excluir este step?')">×</button>
+                    </form>
+                  </div>
+                </li>
+                """
+            )
+        return f"""
+        <article class="card goal-card">
+          <div class="goal-card-header">
+            <div class="goal-copy">
+              <h2>{esc(goal["title"])}</h2>
+              <p>{esc(goal["description"]) or "Sem descrição."}</p>
+            </div>
+          </div>
+          <div class="goal-metadata">
+            <span><strong>Ano</strong>{esc(goal["year"])}</span>
+            <span><strong>Pontuação</strong>{esc(goal["score"])}</span>
+            <span><strong>Visibilidade</strong>{esc(goal["visibility"])}</span>
+            <span><strong>Status</strong><span class="badge">{esc(goal["status"])}</span></span>
+          </div>
+          <div class="goal-actions">
+            <details class="goal-edit">
+              <summary class="action-button">Editar</summary>
+              <form method="post" action="/metas/{goal["id"]}/editar" class="goal-form edit-goal-form">
+                <label class="goal-title">Título<input name="title" value="{esc(goal["title"])}" required maxlength="200"></label>
+                <label class="goal-description">Descrição<textarea name="description" rows="3" maxlength="2000">{esc(goal["description"])}</textarea></label>
+                <label>Ano<input name="year" type="number" min="1" max="9999" value="{esc(goal["year"])}" required></label>
+                <label>Pontuação<input name="score" type="number" value="{esc(goal["score"])}" required></label>
+                <label>Visibilidade<select name="visibility">{self.options(VISIBILITIES, goal["visibility"])}</select></label>
+                <label>Status<select name="status">{self.options(GOAL_STATUSES, goal["status"])}</select></label>
+                <button type="submit">Salvar</button>
+              </form>
+            </details>
+            <form method="post" action="/metas/{goal["id"]}/excluir">
+              <button type="submit" class="button-danger" onclick="return confirm('Excluir esta meta e seus steps?')">Excluir</button>
+            </form>
+          </div>
+          <section class="offensive">
+            <h3>Ofensiva</h3>
+            <ul class="step-list">{''.join(step_markup) if step_markup else '<li class="muted step-empty">Nenhum step adicionado.</li>'}</ul>
+            <details class="add-step">
+              <summary class="quiet-button">Adicionar step</summary>
+              <form method="post" action="/metas/{goal["id"]}/steps/criar" class="step-form">
+                <label>Step<input name="title" placeholder="Nome do step" required maxlength="200"></label>
+                <label>Status<select name="status">{self.options(STEP_STATUSES, STEP_STATUSES[0])}</select></label>
+                <button type="submit">Adicionar</button>
+              </form>
+            </details>
+          </section>
+        </article>
+        """
+
+    def can_view_target(self, connection, target_type, target_id, username):
+        if target_type == "goal":
+            row = connection.execute(
+                "SELECT owner, visibility FROM goals WHERE id = ?",
+                (target_id,),
+            ).fetchone()
+        elif target_type == "step":
+            row = connection.execute(
+                """
+                SELECT goals.owner, goals.visibility
+                FROM steps JOIN goals ON goals.id = steps.goal_id
                 WHERE steps.id = ?
                 """,
-                (step_id,),
+                (target_id,),
             ).fetchone()
-            if step and step["owner"] == user["username"]:
-                connection.execute("DELETE FROM likes WHERE target_type = 'step' AND target_id = ?", (step_id,))
-                connection.execute("DELETE FROM comments WHERE target_type = 'step' AND target_id = ?", (step_id,))
-                connection.execute("DELETE FROM steps WHERE id = ?", (step_id,))
-                self.refresh_goal_status(connection, step["goal_id"])
-        self.send_redirect("/gerenciamento")
-
-    def refresh_goal_status(self, connection, goal_id):
-        steps = connection.execute("SELECT status FROM steps WHERE goal_id = ?", (goal_id,)).fetchall()
-        if steps and all(step["status"] == "Feito" for step in steps):
-            connection.execute("UPDATE goals SET status = 'Realizado' WHERE id = ?", (goal_id,))
-        elif steps:
-            connection.execute("UPDATE goals SET status = 'Não realizado' WHERE id = ?", (goal_id,))
-
-    def valid_year(self, value, default=None):
-        try:
-            year = int(value)
-            if 1 <= year <= 9999:
-                return year
-        except (TypeError, ValueError):
-            pass
-        return default if default is not None else __import__("datetime").datetime.now().year
-
-    def valid_score(self, value, default=0):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
+        else:
+            return False
+        return bool(row and (row["owner"] == username or row["visibility"] == "pública"))
 
     def visualization_page(self, user):
         with database() as connection:
             goals = connection.execute(
                 """
-                SELECT * FROM goals
-                WHERE owner = ? OR visibility = 'pública'
-                ORDER BY year DESC, owner, title
+                SELECT goals.*, users.avatar
+                FROM goals JOIN users ON users.username = goals.owner
+                WHERE goals.owner = ? OR goals.visibility = 'pública'
+                ORDER BY goals.year DESC, goals.owner COLLATE NOCASE, goals.title COLLATE NOCASE
                 """,
                 (user["username"],),
             ).fetchall()
-            grouped = {}
+            by_year = {}
             for goal in goals:
-                grouped.setdefault(goal["year"], {})
-                grouped[goal["year"]].setdefault(goal["owner"], []).append(goal)
-            sections = []
-            for year in sorted(grouped, reverse=True):
-                groups = []
-                for owner in sorted(grouped[year]):
-                    cards = []
-                    for goal in grouped[year][owner]:
-                        cards.append(self.goal_view_card(connection, goal, user))
-                    groups.append(f'<section class="user-group"><h3>{escape(owner)}</h3>{ "".join(cards)}</section>')
-                sections.append(f'<section class="year-group"><h2>{escape(year)}</h2>{ "".join(groups)}</section>')
-            content = f"<section><h1>Visualização</h1>{''.join(sections) if sections else '<p>Nenhuma meta disponível.</p>'}</section>"
+                by_year.setdefault(goal["year"], {}).setdefault(goal["owner"], []).append(goal)
+            year_groups = []
+            for year in sorted(by_year, reverse=True):
+                owners = []
+                for owner in sorted(by_year[year], key=str.casefold):
+                    cards = "".join(self.visualization_goal_card(connection, goal, user) for goal in by_year[year][owner])
+                    owners.append(f'<section class="owner-group"><h3>{esc(owner)}</h3>{cards}</section>')
+                year_groups.append(f'<section class="year-group"><h2>{esc(year)}</h2>{"".join(owners)}</section>')
+        content = f"""
+        <section class="page-heading"><p class="eyebrow">Metas compartilhadas</p><h1>Visualização</h1><p class="muted">Acompanhe suas metas e as metas públicas da comunidade.</p></section>
+        {''.join(year_groups) if year_groups else '<div class="empty-state"><h2>Nenhuma meta para exibir</h2><p>As suas metas e as metas públicas aparecerão aqui.</p></div>'}
+        """
         self.send_html(page("Visualização", content, user))
 
-    def goal_view_card(self, connection, goal, user):
-        steps = connection.execute("SELECT * FROM steps WHERE goal_id = ? ORDER BY id", (goal["id"],)).fetchall()
-        steps_html = ""
-        for step in steps:
-            reactions = connection.execute(
-                "SELECT reaction, COUNT(*) AS quantity FROM likes WHERE target_type = 'step' AND target_id = ? GROUP BY reaction",
-                (step["id"],),
-            ).fetchall()
-            reaction_counts = "".join(
-                f'<span>{escape(reaction["reaction"])} {reaction["quantity"]}</span>' for reaction in reactions
-            )
-            comments = connection.execute(
-                "SELECT * FROM comments WHERE target_type = 'step' AND target_id = ? ORDER BY id",
-                (step["id"],),
-            ).fetchall()
-            comments_html = "".join(
-                f'<li><strong>{escape(comment["username"])}:</strong> {escape(comment["text"])}</li>'
-                for comment in comments
-            )
-            steps_html += f"""
-            <li class="view-step">
-              <div><strong>{escape(step["title"])}</strong><span class="badge">{escape(step["status"])}</span></div>
-              <div class="reactions">{reaction_counts}</div>
-              {self.reaction_form("step", step["id"])}
-              <form method="post" action="/interacao/step/{step["id"]}/comentar" class="comment-form">
-                <input name="text" maxlength="500" placeholder="Comentar" required>
-                <button type="submit">Enviar</button>
-              </form>
-              <ul class="comments">{comments_html}</ul>
-            </li>
-            """
-        reactions = connection.execute(
-            "SELECT reaction, COUNT(*) AS quantity FROM likes WHERE target_type = 'goal' AND target_id = ? GROUP BY reaction",
+    def visualization_goal_card(self, connection, goal, user):
+        steps = connection.execute(
+            "SELECT * FROM steps WHERE goal_id = ? ORDER BY id",
             (goal["id"],),
         ).fetchall()
-        reaction_counts = "".join(
-            f'<span>{escape(reaction["reaction"])} {reaction["quantity"]}</span>' for reaction in reactions
-        )
-        comments = connection.execute(
-            "SELECT * FROM comments WHERE target_type = 'goal' AND target_id = ? ORDER BY id",
-            (goal["id"],),
-        ).fetchall()
-        comments_html = "".join(
-            f'<li><strong>{escape(comment["username"])}:</strong> {escape(comment["text"])}</li>'
-            for comment in comments
-        )
         return f"""
-        <article class="card view-goal">
-          <h3>{escape(goal["title"])}</h3>
-          <p>{escape(goal["description"])}</p>
-          <p><span class="badge">{escape(goal["status"])}</span> <span>Pontuação: {goal["score"]}</span></p>
-          <div class="reactions">{reaction_counts}</div>
-          {self.reaction_form("goal", goal["id"])}
-          <form method="post" action="/interacao/goal/{goal["id"]}/comentar" class="comment-form">
-            <input name="text" maxlength="500" placeholder="Comentar" required>
-            <button type="submit">Enviar</button>
-          </form>
-          <ul class="comments">{comments_html}</ul>
-          <h4>Ofensiva</h4>
-          <ul class="step-list">{steps_html}</ul>
+        <article class="card shared-goal">
+          <div class="shared-goal-heading">
+            <div><h4>{esc(goal["title"])}</h4><p>{esc(goal["description"])}</p></div>
+            <span class="badge">{esc(goal["status"])}</span>
+          </div>
+          <p class="score-line">{esc(goal["score"])} pontos</p>
+          {self.interaction_markup(connection, "goal", goal["id"], user)}
+          <section class="offensive">
+            <h5>Ofensiva</h5>
+            <ul class="shared-steps">
+              {''.join(self.visualization_step(connection, step, user) for step in steps) if steps else '<li class="muted">Nenhum step.</li>'}
+            </ul>
+          </section>
         </article>
         """
 
-    def reaction_form(self, target_type, target_id):
+    def visualization_step(self, connection, step, user):
         return f"""
-        <form method="post" action="/interacao/{target_type}/{target_id}/likear" class="reaction-form">
-          <button type="submit" name="reaction" value="❤️" class="emoji-button" title="Coração" aria-label="Curtir com coração">❤️</button>
-          <button type="submit" name="reaction" value="👍" class="emoji-button" title="Thumbs-up" aria-label="Curtir com thumbs-up">👍</button>
-        </form>
+        <li class="shared-step">
+          <div><strong>{esc(step["title"])}</strong><span class="badge">{esc(step["status"])}</span></div>
+          {self.interaction_markup(connection, "step", step["id"], user)}
+        </li>
         """
 
-    def interact(self, user, path):
-        parts = path.strip("/").split("/")
-        if len(parts) != 4:
-            self.send_redirect("/visualizacao")
+    def interaction_markup(self, connection, target_type, target_id, user):
+        counts = connection.execute(
+            """
+            SELECT reaction, COUNT(*) AS quantity
+            FROM likes WHERE target_type = ? AND target_id = ?
+            GROUP BY reaction
+            """,
+            (target_type, target_id),
+        ).fetchall()
+        count_by_reaction = {row["reaction"]: row["quantity"] for row in counts}
+        selected = connection.execute(
+            """
+            SELECT reaction FROM likes
+            WHERE username = ? AND target_type = ? AND target_id = ?
+            """,
+            (user["username"], target_type, target_id),
+        ).fetchone()
+        reaction_buttons = "".join(
+            f'<button type="submit" name="reaction" value="{esc(reaction)}" class="emoji-button {"selected" if selected and selected["reaction"] == reaction else ""}" aria-label="Curtir com {esc(reaction)}" title="{esc(reaction)}">{esc(reaction)} <span>{count_by_reaction.get(reaction, 0)}</span></button>'
+            for reaction in REACTIONS
+        )
+        comments = connection.execute(
+            """
+            SELECT username, text, created_at
+            FROM comments WHERE target_type = ? AND target_id = ?
+            ORDER BY id
+            """,
+            (target_type, target_id),
+        ).fetchall()
+        comment_markup = "".join(
+            f'<li><strong>{esc(comment["username"])}</strong><span>{esc(comment["text"])}</span><time>{esc(comment["created_at"])}</time></li>'
+            for comment in comments
+        )
+        return f"""
+        <div class="interactions">
+          <form method="post" action="/interacao/{target_type}/{target_id}/likear" class="reaction-form">{reaction_buttons}</form>
+          <form method="post" action="/interacao/{target_type}/{target_id}/comentar" class="comment-form">
+            <label class="sr-only" for="comment-{target_type}-{target_id}">Adicionar comentário</label>
+            <input id="comment-{target_type}-{target_id}" name="text" maxlength="500" placeholder="Escreva um comentário..." required>
+            <button type="submit">Comentar</button>
+          </form>
+          <ul class="comments">{comment_markup}</ul>
+        </div>
+        """
+
+    def interact(self, user, target_type, target_id, action):
+        if target_id is None or action not in ("likear", "comentar"):
+            self.redirect("/visualizacao")
             return
-        _, target_type, target_id_text, action = parts
         try:
-            target_id = int(target_id_text)
-        except ValueError:
-            self.send_redirect("/visualizacao")
+            values = self.read_form()
+        except (UnicodeDecodeError, ValueError) as error:
+            self.error_page(str(error), user=user)
             return
-        if target_type not in ("goal", "step"):
-            self.send_redirect("/visualizacao")
-            return
-        values = self.form_values()
         with database() as connection:
+            if not self.can_view_target(connection, target_type, target_id, user["username"]):
+                self.error_page("O conteúdo solicitado não está disponível.", HTTPStatus.NOT_FOUND, user)
+                return
             if action == "likear":
                 reaction = values.get("reaction", "")
-                if reaction not in ("❤️", "👍"):
-                    reaction = "👍"
+                if reaction not in REACTIONS:
+                    self.error_page("Selecione uma reação válida.", user=user)
+                    return
                 existing = connection.execute(
-                    "SELECT id FROM likes WHERE username = ? AND target_type = ? AND target_id = ?",
+                    """
+                    SELECT id, reaction FROM likes
+                    WHERE username = ? AND target_type = ? AND target_id = ?
+                    """,
                     (user["username"], target_type, target_id),
                 ).fetchone()
-                if existing:
+                if existing and existing["reaction"] == reaction:
                     connection.execute("DELETE FROM likes WHERE id = ?", (existing["id"],))
+                elif existing:
+                    connection.execute("UPDATE likes SET reaction = ? WHERE id = ?", (reaction, existing["id"]))
                 else:
                     connection.execute(
                         "INSERT INTO likes(username, target_type, target_id, reaction) VALUES (?, ?, ?, ?)",
                         (user["username"], target_type, target_id, reaction),
                     )
-            elif action == "comentar":
+            else:
                 text = values.get("text", "").strip()
-                if text:
-                    connection.execute(
-                        "INSERT INTO comments(username, target_type, target_id, text) VALUES (?, ?, ?, ?)",
-                        (user["username"], target_type, target_id, text),
-                    )
-        self.send_redirect("/visualizacao")
+                if not text or len(text) > 500:
+                    self.error_page("O comentário deve ter entre 1 e 500 caracteres.", user=user)
+                    return
+                connection.execute(
+                    """
+                    INSERT INTO comments(username, target_type, target_id, text)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (user["username"], target_type, target_id, text),
+                )
+        self.redirect("/visualizacao")
 
     def results_page(self, user):
-        import datetime
-
-        current_year = datetime.datetime.now().year
+        current_year = date.today().year
         with database() as connection:
             achieved = connection.execute(
                 """
-                SELECT goals.*, users.avatar FROM goals
-                JOIN users ON users.username = goals.owner
-                WHERE goals.status = 'Realizado' AND (goals.owner = ? OR goals.visibility = 'pública')
-                ORDER BY goals.year DESC, goals.owner, goals.title
+                SELECT goals.owner, goals.title, goals.year, goals.score
+                FROM goals
+                WHERE goals.status = 'Realizado'
+                  AND (goals.owner = ? OR goals.visibility = 'pública')
+                ORDER BY goals.year DESC, goals.owner COLLATE NOCASE, goals.title COLLATE NOCASE
                 """,
                 (user["username"],),
             ).fetchall()
-            achieved_html = "".join(
-                f'<li><strong>{escape(goal["title"])}</strong> - {escape(goal["owner"])} ({goal["year"]}) - {goal["score"]} pontos</li>'
+            goal_rows = "".join(
+                f'<li><span class="achieved-title">{esc(goal["title"])}</span><span>{esc(goal["owner"])}</span><span>{esc(goal["year"])}</span><strong>{esc(goal["score"])} pts</strong></li>'
                 for goal in achieved
             )
-            years = connection.execute(
-                """
-                SELECT DISTINCT year FROM goals
-                WHERE status = 'Realizado' AND (owner = ? OR visibility = 'pública')
-                ORDER BY year DESC
-                """,
-                (user["username"],),
-            ).fetchall()
-            ranking_sections = []
-            for row in years:
-                year = row["year"]
-                ranking = connection.execute(
+            visible_years = {
+                row["year"]
+                for row in connection.execute(
                     """
-                    SELECT owner, COUNT(*) AS goals_count, SUM(score) AS points
+                    SELECT DISTINCT year FROM goals
+                    WHERE status = 'Realizado' AND (owner = ? OR visibility = 'pública')
+                    """,
+                    (user["username"],),
+                )
+            }
+            years = sorted(visible_years | {current_year}, reverse=True)
+            rankings = []
+            for year in years:
+                rows = connection.execute(
+                    """
+                    SELECT owner, COUNT(*) AS goal_count, COALESCE(SUM(score), 0) AS points
                     FROM goals
-                    WHERE status = 'Realizado' AND year = ? AND (owner = ? OR visibility = 'pública')
+                    WHERE status = 'Realizado' AND year = ?
+                      AND (owner = ? OR visibility = 'pública')
                     GROUP BY owner
-                    ORDER BY goals_count DESC, points DESC, owner
+                    ORDER BY goal_count DESC, points DESC, owner COLLATE NOCASE
                     """,
                     (year, user["username"]),
                 ).fetchall()
-                ranking_html = "".join(
-                    f'<li><strong>{escape(ranking_row["owner"])}</strong>: '
-                    f'{ranking_row["goals_count"]} metas, {ranking_row["points"] or 0} pontos</li>'
-                    for ranking_row in ranking
+                people = "".join(
+                    f'<li><span class="rank-number">{position:02d}</span><strong>{esc(row["owner"])}</strong><span>{row["goal_count"]} metas</span><span>{row["points"]} pontos</span></li>'
+                    for position, row in enumerate(rows, start=1)
                 )
-                highlight = " destaque" if year == current_year else ""
-                ranking_sections.append(
-                    f'<section class="card ranking{highlight}"><h3>{year}{" - Ano atual" if year == current_year else ""}</h3>'
-                    f'<ol>{ranking_html}</ol></section>'
+                rankings.append(
+                    f'<article class="card ranking {"current-year" if year == current_year else ""}"><h3>{year}{" · Ano atual" if year == current_year else ""}</h3><ol>{people or "<li class=muted>Sem metas realizadas neste ano.</li>"}</ol></article>'
                 )
         content = f"""
-        <section>
-          <h1>Resultados</h1>
-          <article class="card">
-            <h2>Metas conquistadas</h2>
-            <ul>{achieved_html if achieved_html else '<li>Nenhuma meta conquistada.</li>'}</ul>
-          </article>
-          <h2>Ranking</h2>
-          {''.join(ranking_sections) if ranking_sections else '<p>Nenhum resultado disponível.</p>'}
-        </section>
+        <section class="page-heading"><p class="eyebrow">Conquistas</p><h1>Resultados</h1><p class="muted">Metas realizadas e pontuação por ano.</p></section>
+        <section class="card results-list"><h2>Metas conquistadas</h2><ul>{goal_rows or '<li class="muted">Nenhuma meta realizada ainda.</li>'}</ul></section>
+        <section><h2>Ranking por ano</h2><div class="ranking-grid">{''.join(rankings)}</div></section>
         """
         self.send_html(page("Resultados", content, user))
 
     def good_goals_page(self, user):
         content = """
-        <section>
-          <h1>Boas metas</h1>
-          <article class="card prose">
-            <p>Uma boa meta precisa ser <strong>quantitativa</strong>: ela deve indicar claramente o que será medido e qual quantidade precisa ser alcançada. Assim, fica simples saber se a meta foi realizada.</p>
-            <p>Também é importante definir um <strong>prazo</strong>, informado pelo ano da meta. O prazo evita que o objetivo fique indefinido e permite acompanhar os resultados em cada ano.</p>
-            <h2>Exemplos ruins</h2>
-            <ul>
-              <li>“Melhorar minha saúde.”</li>
-              <li>“Ler mais livros.”</li>
-              <li>“Economizar dinheiro.”</li>
-              <li>“Aprender um idioma.”</li>
-            </ul>
-            <h2>Exemplos bons</h2>
-            <ul>
-              <li>“Ler 12 livros até dezembro deste ano.”</li>
-              <li>“Economizar R$ 6.000 até o fim do ano.”</li>
-              <li>“Praticar exercícios 3 vezes por semana durante 40 semanas.”</li>
-              <li>“Concluir um curso de idioma com 80 horas de estudo até o prazo definido.”</li>
-            </ul>
-          </article>
-        </section>
+        <section class="page-heading"><p class="eyebrow">Orientação</p><h1>Boas metas</h1><p class="muted">Transforme intenções em objetivos claros e realizáveis.</p></section>
+        <article class="card prose">
+          <p>Uma boa meta é <strong>quantitativa</strong>: ela define o que será medido e qual resultado você pretende alcançar. Assim, ao final do período, é possível saber claramente se a meta foi concluída.</p>
+          <p>Defina também um <strong>prazo</strong>. Neste site, cada meta é associada a um ano, que determina quando você pretende concluí-la.</p>
+          <h2>Exemplos ruins</h2>
+          <ul><li>“Melhorar minha saúde.”</li><li>“Ler mais livros.”</li><li>“Economizar dinheiro.”</li><li>“Aprender um idioma.”</li></ul>
+          <h2>Exemplos bons</h2>
+          <ul><li>“Ler 12 livros até o fim de 2026.”</li><li>“Economizar R$ 6.000 até dezembro de 2026.”</li><li>“Fazer exercícios 3 vezes por semana durante 40 semanas de 2026.”</li><li>“Concluir um curso de idioma com 80 horas de estudo até o fim de 2026.”</li></ul>
+        </article>
         """
         self.send_html(page("Boas metas", content, user))
 
 
-if __name__ == "__main__":
+def main():
     initialize_database()
     server = http.server.ThreadingHTTPServer((HOST, PORT), GoalTrackerHandler)
-    print(f"Goal Tracker iniciado em http://{HOST}:{PORT}")
+    print(f"Goal Tracker disponível em http://{HOST}:{PORT}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        print("\nServidor encerrado.")
     finally:
         server.server_close()
+
+
+if __name__ == "__main__":
+    main()
