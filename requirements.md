@@ -1,3 +1,5 @@
+Instruções ao Copilot: não é necessário pedir autorização "allow" antes de executar os comandos nem é necessário realizar testes após a implementação.
+
 # Geral
 
 O site Goal Tracker é uma página web que utiliza banco de dados SQLite.
@@ -22,7 +24,11 @@ O avatar deve ser selecionado entre 20 imagens SVG de 64x64 pixels geradas pelo 
 
 Ao entrar no site, o usuário deve ser questionado sobre seu username para realizar o login.
 
+Se o username informado já existir no banco de dados, o usuário deve ser direcionado diretamente para "Boas metas". Se for um novo username, deve preencher e salvar os dados na página "Meu perfil"; o usuário só deve ser acrescentado ao banco de dados após esse salvamento.
+
 Ao salvar os dados na página "Meu perfil", o usuário deve ser redirecionado para "Boas metas".
+
+Na página "Meu perfil", deve haver um botão "Cancelar". Para um perfil novo, cancelar descarta o cadastro pendente; para um perfil existente, descarta as alterações não salvas e retorna a "Boas metas".
 
 O perfil deve ser aberto ao clicar no avatar exibido no cabeçalho; não deve haver um link de texto "Perfil" no cabeçalho.
 

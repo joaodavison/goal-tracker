@@ -50,6 +50,10 @@ def initialize_database():
                 username TEXT NOT NULL,
                 FOREIGN KEY(username) REFERENCES users(username)
             );
+            CREATE TABLE IF NOT EXISTS pending_profiles (
+                token TEXT PRIMARY KEY,
+                username TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS goals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 owner TEXT NOT NULL,
@@ -189,6 +193,19 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 (token,),
             ).fetchone()
 
+    def pending_profile(self):
+        token = self.cookie_value("session")
+        if not token:
+            return None
+        with database() as connection:
+            pending = connection.execute(
+                "SELECT username FROM pending_profiles WHERE token = ?",
+                (token,),
+            ).fetchone()
+        if not pending:
+            return None
+        return {"username": pending["username"], "age": 0, "avatar": AVATARS[0]}
+
     def read_form(self):
         length = int(self.headers.get("Content-Length", "0"))
         if length < 0 or length > 1_000_000:
@@ -212,8 +229,21 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             user = self.current_user()
             if user:
                 self.redirect("/gerenciamento")
+            elif self.pending_profile():
+                self.redirect("/perfil")
             else:
                 self.login_page()
+            return
+        if path == "/perfil":
+            user = self.current_user()
+            if user:
+                self.profile_page(user)
+            else:
+                pending = self.pending_profile()
+                if pending:
+                    self.profile_page(pending, is_new=True)
+                else:
+                    self.redirect("/")
             return
         if path == "/boas-metas":
             self.good_goals_page(self.current_user())
@@ -296,24 +326,33 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         username = username[:50]
         token = secrets.token_urlsafe(32)
         with database() as connection:
-            connection.execute(
-                "INSERT OR IGNORE INTO users(username, age, avatar) VALUES (?, 0, 'avatar-1.svg')",
+            existing_user = connection.execute(
+                "SELECT 1 FROM users WHERE username = ?",
                 (username,),
-            )
-            connection.execute(
-                "INSERT INTO sessions(token, username) VALUES (?, ?)",
-                (token, username),
-            )
-        self.redirect("/perfil", f"session={token}; HttpOnly; Path=/; SameSite=Lax")
+            ).fetchone()
+            if existing_user:
+                connection.execute(
+                    "INSERT INTO sessions(token, username) VALUES (?, ?)",
+                    (token, username),
+                )
+                destination = "/boas-metas"
+            else:
+                connection.execute(
+                    "INSERT INTO pending_profiles(token, username) VALUES (?, ?)",
+                    (token, username),
+                )
+                destination = "/perfil"
+        self.redirect(destination, f"session={token}; HttpOnly; Path=/; SameSite=Lax")
 
     def logout(self):
         token = self.cookie_value("session")
         if token:
             with database() as connection:
                 connection.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                connection.execute("DELETE FROM pending_profiles WHERE token = ?", (token,))
         self.redirect("/", "session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax")
 
-    def profile_page(self, user):
+    def profile_page(self, user, is_new=False):
         avatars = "".join(
             f"""
             <label class="avatar-choice">
@@ -333,26 +372,57 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
           <input id="profile-age" name="age" type="number" min="0" max="120" value="{esc(user["age"] or 0)}" required>
           <fieldset class="avatar-fieldset"><legend>Escolha seu avatar</legend><div class="avatar-grid">{avatars}</div></fieldset>
           <button type="submit">Salvar perfil</button>
+          <button type="submit" class="quiet-button" formaction="/perfil/cancelar" formmethod="post" formnovalidate>Cancelar</button>
         </form>
         """
-        self.send_html(page("Meu perfil", content, user))
+        self.send_html(page("Meu perfil", content, None if is_new else user))
 
-    def update_profile(self, user):
+    def cancel_profile(self):
+        user = self.current_user()
+        if user:
+            self.redirect("/boas-metas")
+            return
+        token = self.cookie_value("session")
+        if token:
+            with database() as connection:
+                connection.execute("DELETE FROM pending_profiles WHERE token = ?", (token,))
+        self.redirect("/", "session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax")
+
+    def update_profile(self, user, is_new=False):
         try:
             values = self.read_form()
             age = int(values.get("age", ""))
         except (UnicodeDecodeError, ValueError):
-            self.error_page("Informe uma idade válida.", user=user)
+            self.error_page("Informe uma idade válida.", user=None if is_new else user)
             return
         avatar = values.get("avatar", "")
         if not 0 <= age <= 120 or avatar not in AVATARS:
-            self.error_page("Confira a idade e selecione um dos avatares disponíveis.", user=user)
+            self.error_page("Confira a idade e selecione um dos avatares disponíveis.", user=None if is_new else user)
             return
         with database() as connection:
-            connection.execute(
-                "UPDATE users SET age = ?, avatar = ? WHERE username = ?",
-                (age, avatar, user["username"]),
-            )
+            if is_new:
+                token = self.cookie_value("session")
+                pending = connection.execute(
+                    "SELECT username FROM pending_profiles WHERE token = ?",
+                    (token,),
+                ).fetchone()
+                if not pending or pending["username"] != user["username"]:
+                    self.redirect("/")
+                    return
+                connection.execute(
+                    "INSERT OR IGNORE INTO users(username, age, avatar) VALUES (?, ?, ?)",
+                    (user["username"], age, avatar),
+                )
+                connection.execute(
+                    "INSERT INTO sessions(token, username) VALUES (?, ?)",
+                    (token, user["username"]),
+                )
+                connection.execute("DELETE FROM pending_profiles WHERE token = ?", (token,))
+            else:
+                connection.execute(
+                    "UPDATE users SET age = ?, avatar = ? WHERE username = ?",
+                    (age, avatar, user["username"]),
+                )
         self.redirect("/boas-metas")
 
     def do_POST(self):
@@ -360,11 +430,22 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         if path == "/login":
             self.login()
             return
-        user = self.require_user()
-        if not user:
+        if path == "/perfil/cancelar":
+            self.cancel_profile()
             return
         if path == "/perfil":
-            self.update_profile(user)
+            user = self.current_user()
+            if user:
+                self.update_profile(user)
+            else:
+                pending = self.pending_profile()
+                if pending:
+                    self.update_profile(pending, is_new=True)
+                else:
+                    self.redirect("/")
+            return
+        user = self.require_user()
+        if not user:
             return
         if path == "/metas/criar":
             self.create_goal(user)
