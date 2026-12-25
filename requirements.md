@@ -20,7 +20,7 @@ O cabeçalho deve exibir um ícone de alvo à esquerda do texto "Goal Tracker".
 
 Cada usuário deve possuir: username, idade e avatar.
 
-O avatar deve ser selecionado entre 20 imagens SVG de 64x64 pixels geradas pelo DiceBear, no estilo Avataaars, com perfis variados de homens, mulheres, meninos e meninas. As imagens devem ser armazenadas localmente no projeto.
+O avatar deve ser selecionado entre 33 imagens SVG de 64x64 pixels geradas pelo DiceBear, no estilo Avataaars, com perfis variados de homens, mulheres, meninos e meninas. As imagens devem ser armazenadas localmente no projeto.
 
 Ao entrar no site, o usuário deve ser questionado sobre seu username para realizar o login.
 

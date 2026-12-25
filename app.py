@@ -14,7 +14,7 @@ STATIC_DIR = ROOT / "static"
 DATABASE_FILE = ROOT / "goal-tracker.db"
 HOST = "0.0.0.0"
 PORT = 8082
-AVATARS = tuple(f"avatar-{number}.svg" for number in range(1, 21))
+AVATARS = tuple(f"avatar-{number}.svg" for number in range(1, 34))
 GOAL_STATUSES = ("Não realizado", "Realizado")
 STEP_STATUSES = ("Não iniciado", "Em andamento", "Feito")
 VISIBILITIES = ("privada", "pública")
@@ -358,7 +358,6 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             <label class="avatar-choice">
               <input type="radio" name="avatar" value="{esc(filename)}" {"checked" if user["avatar"] == filename else ""}>
               <img src="/static/avatars/{esc(filename)}" alt="Avatar {index}">
-              <span>Avatar {index}</span>
             </label>
             """
             for index, filename in enumerate(AVATARS, start=1)
