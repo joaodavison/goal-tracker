@@ -50,11 +50,15 @@ As metas devem ser exibidas em cards com informações somente para leitura. Cli
 
 Cada card deve possuir um botão compacto de exclusão que exibe somente um X vermelho. Os campos da meta ficam editáveis ao clicar no conteúdo e as alterações só são gravadas ao clicar em "Salvar".
 
+Em telas de celular, o X de exclusão da meta deve permanecer à direita do conteúdo da meta.
+
 Na página de Gerenciamento, o usuário pode adicionar, editar ou remover steps das suas metas.
 
 Os steps devem ser exibidos em tamanho de fonte menor que o título da meta. Seus campos devem ficar somente para leitura; clicar no próprio step abre a edição, e as alterações são gravadas ao clicar em "Salvar". Não deve haver um botão "Editar" separado para o step.
 
 O botão para excluir um step deve ser compacto e exibir somente um X vermelho.
+
+Em telas de celular, o X de exclusão do step deve permanecer à direita do conteúdo do step.
 
 O formulário para adicionar steps deve aparecer apenas após o usuário escolher "Adicionar step".
 

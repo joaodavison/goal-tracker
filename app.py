@@ -1066,7 +1066,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
           <h2>Exemplos ruins</h2>
           <ul><li>“Melhorar minha saúde.”</li><li>“Ler mais livros.”</li><li>“Economizar dinheiro.”</li><li>“Aprender um idioma.”</li></ul>
           <h2>Exemplos bons</h2>
-          <ul><li>“Ler 12 livros até o fim de 2026.”</li><li>“Economizar R$ 6.000 até dezembro de 2026.”</li><li>“Fazer exercícios 3 vezes por semana durante 40 semanas de 2026.”</li><li>“Concluir um curso de idioma com 80 horas de estudo até o fim de 2026.”</li></ul>
+          <ul><li>“Ler 12 livros até o fim de 2027.”</li><li>“Economizar R$ 6.000 até dezembro de 2027.”</li><li>“Fazer exercícios 3 vezes por semana durante 40 semanas de 2027.”</li><li>“Concluir um curso de idioma com 80 horas de estudo até o fim de 2027.”</li></ul>
         </article>
         """
         self.send_html(page("Boas metas", content, user))

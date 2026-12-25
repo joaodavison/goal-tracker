@@ -526,7 +526,7 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   .goal-grid,
   .ranking-grid,
   .shared-goal-layout { grid-template-columns: 1fr; }
-  .goal-card-header { flex-direction: column; }
+  .goal-card-header { align-items: flex-start; flex-direction: row; }
   .shared-goal-actions { padding: 14px 0 0; border-top: 1px solid var(--line); border-left: 0; }
 }
 
@@ -543,8 +543,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   .shared-step-actions { padding: 12px 0 0; border-top: 1px solid var(--line); border-left: 0; }
   .shared-step-actions .interaction-actions { align-items: center; flex-wrap: nowrap; flex-direction: row; }
   .shared-step-actions .reaction-form { flex-direction: row; }
-  .step-row { align-items: flex-start; flex-direction: column; }
-  .step-actions { flex-wrap: wrap; }
+  .step-row { align-items: flex-start; flex-direction: row; }
+  .step-actions { flex: 0 0 auto; flex-wrap: nowrap; }
   .step-form { align-items: stretch; flex-direction: column; }
   .step-form label { min-width: 0; }
   .comment-form { align-items: stretch; flex-direction: column; }
