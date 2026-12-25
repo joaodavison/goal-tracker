@@ -38,9 +38,9 @@ Na página de Gerenciamento, o usuário pode visualizar apenas as suas metas (ow
 
 O formulário para criar uma meta deve ficar oculto até o usuário clicar no botão "Criar nova meta".
 
-As metas devem ser exibidas em cards com informações somente para leitura. Cada card deve possuir os botões "Editar" e "Excluir", apresentados juntos.
+As metas devem ser exibidas em cards com informações somente para leitura. Clicar no conteúdo da meta abre os campos de edição; não deve haver um botão "Editar" separado.
 
-Ao clicar em "Editar", os campos da meta ficam editáveis; as alterações só devem ser gravadas ao clicar em "Salvar".
+Cada card deve possuir um botão compacto de exclusão que exibe somente um X vermelho. Os campos da meta ficam editáveis ao clicar no conteúdo e as alterações só são gravadas ao clicar em "Salvar".
 
 Na página de Gerenciamento, o usuário pode adicionar, editar ou remover steps das suas metas.
 
@@ -60,11 +60,25 @@ Na página de Visualização, o usuário pode ver todas as suas metas e as metas
 
 Na página de Visualização, o usuário pode ver os steps de cada meta, em um grupo chamado "Ofensiva".
 
-Na página de Visualização, o usuário pode ver o status de cada step ou meta.
+Na página de Visualização, os steps de cada meta devem começar recolhidos sob o título "Ofensiva" e aparecer ao expandir esse título.
+
+Na página de Visualização, o status de cada step ou meta deve ser exibido por um ícone compacto, mantendo o nome do status disponível por tooltip e para leitores de tela.
 
 Na página de Visualização, o usuário pode interagir adicionando "likes" de coração ou thumbs-up a steps ou metas. Os botões dessas reações devem exibir os emojis ❤️ e 👍, e as reações devem ficar visíveis para todos os usuários.
 
+Os botões de ❤️ e 👍 não devem ter bordas.
+
 Na página de Visualização, o usuário pode interagir adicionando comentários de texto a steps ou metas, que ficarão visíveis para todos usuários.
+
+O campo para adicionar um comentário deve permanecer oculto até que o usuário clique em um botão "Comentar" ao lado dos botões de like.
+
+Os botões de like e de comentário da meta devem ficar no lado direito do card.
+
+Os botões de like e de comentário de cada step também devem ficar no lado direito do seu card.
+
+Na coluna de ações do step, os botões de coração, thumbs-up e comentário devem ficar alinhados horizontalmente.
+
+Ao passar o mouse sobre um botão de reação com uma ou mais reações, devem ser exibidos os usernames que reagiram.
 
 Na página de Visualização, as metas deverão estar organizadas por "ano" (agrupamento principal) e por usuário (agrupamento secundário).
 

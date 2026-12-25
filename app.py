@@ -656,20 +656,19 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         return f"""
         <article class="card goal-card">
           <div class="goal-card-header">
-            <div class="goal-copy">
-              <h2>{esc(goal["title"])}</h2>
-              <p>{esc(goal["description"]) or "Sem descrição."}</p>
-            </div>
-          </div>
-          <div class="goal-metadata">
-            <span><strong>Ano</strong>{esc(goal["year"])}</span>
-            <span><strong>Pontuação</strong>{esc(goal["score"])}</span>
-            <span><strong>Visibilidade</strong>{esc(goal["visibility"])}</span>
-            <span><strong>Status</strong><span class="badge">{esc(goal["status"])}</span></span>
-          </div>
-          <div class="goal-actions">
             <details class="goal-edit">
-              <summary class="action-button">Editar</summary>
+              <summary class="goal-summary" aria-label="Editar meta: {esc(goal["title"])}" title="Clique na meta para editar">
+                <div class="goal-copy">
+                  <h2>{esc(goal["title"])}</h2>
+                  <p>{esc(goal["description"]) or "Sem descrição."}</p>
+                </div>
+                <div class="goal-metadata">
+                  <span><strong>Ano</strong>{esc(goal["year"])}</span>
+                  <span><strong>Pontuação</strong>{esc(goal["score"])}</span>
+                  <span><strong>Visibilidade</strong>{esc(goal["visibility"])}</span>
+                  <span><strong>Status</strong><span class="badge">{esc(goal["status"])}</span></span>
+                </div>
+              </summary>
               <form method="post" action="/metas/{goal["id"]}/editar" class="goal-form edit-goal-form">
                 <label class="goal-title">Título<input name="title" value="{esc(goal["title"])}" required maxlength="200"></label>
                 <label class="goal-description">Descrição<textarea name="description" rows="3" maxlength="2000">{esc(goal["description"])}</textarea></label>
@@ -681,7 +680,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
               </form>
             </details>
             <form method="post" action="/metas/{goal["id"]}/excluir">
-              <button type="submit" class="button-danger" onclick="return confirm('Excluir esta meta e seus steps?')">Excluir</button>
+              <button type="submit" class="icon-delete" aria-label="Excluir meta: {esc(goal["title"])}" title="Excluir meta" onclick="return confirm('Excluir esta meta e seus steps?')">×</button>
             </form>
           </div>
           <section class="offensive">
@@ -752,39 +751,70 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         ).fetchall()
         return f"""
         <article class="card shared-goal">
-          <div class="shared-goal-heading">
-            <div><h4>{esc(goal["title"])}</h4><p>{esc(goal["description"])}</p></div>
-            <span class="badge">{esc(goal["status"])}</span>
+          <div class="shared-goal-layout">
+            <div class="shared-goal-content">
+              <div class="shared-goal-heading">
+                <div><h4>{esc(goal["title"])}</h4><p>{esc(goal["description"])}</p></div>
+                {self.status_icon(goal["status"])}
+              </div>
+              <p class="score-line">{esc(goal["score"])} pontos</p>
+              <section class="offensive">
+                <details class="shared-offensive">
+                  <summary><h5>Ofensiva</h5></summary>
+                  <ul class="shared-steps">
+                    {''.join(self.visualization_step(connection, step, user) for step in steps) if steps else '<li class="muted">Nenhum step.</li>'}
+                  </ul>
+                </details>
+              </section>
+            </div>
+            <aside class="shared-goal-actions" aria-label="Interações com a meta">
+              {self.interaction_markup(connection, "goal", goal["id"], user)}
+            </aside>
           </div>
-          <p class="score-line">{esc(goal["score"])} pontos</p>
-          {self.interaction_markup(connection, "goal", goal["id"], user)}
-          <section class="offensive">
-            <h5>Ofensiva</h5>
-            <ul class="shared-steps">
-              {''.join(self.visualization_step(connection, step, user) for step in steps) if steps else '<li class="muted">Nenhum step.</li>'}
-            </ul>
-          </section>
         </article>
         """
 
     def visualization_step(self, connection, step, user):
         return f"""
         <li class="shared-step">
-          <div><strong>{esc(step["title"])}</strong><span class="badge">{esc(step["status"])}</span></div>
-          {self.interaction_markup(connection, "step", step["id"], user)}
+          <div class="shared-step-layout">
+            <div class="shared-step-content">
+              <div class="shared-step-heading"><strong>{esc(step["title"])}</strong>{self.status_icon(step["status"])}</div>
+            </div>
+            <aside class="shared-step-actions" aria-label="Interações com o step">
+              {self.interaction_markup(connection, "step", step["id"], user)}
+            </aside>
+          </div>
         </li>
         """
 
+    @staticmethod
+    def status_icon(status):
+        icon, state = {
+            "Realizado": ("✓", "complete"),
+            "Feito": ("✓", "complete"),
+            "Em andamento": ("◐", "progress"),
+            "Não realizado": ("○", "pending"),
+            "Não iniciado": ("○", "pending"),
+        }.get(status, ("•", "pending"))
+        return (
+            f'<span class="status-icon status-{state}" role="img" '
+            f'aria-label="{esc(status)}" title="{esc(status)}">{icon}</span>'
+        )
+
     def interaction_markup(self, connection, target_type, target_id, user):
-        counts = connection.execute(
+        reactions = connection.execute(
             """
-            SELECT reaction, COUNT(*) AS quantity
-            FROM likes WHERE target_type = ? AND target_id = ?
-            GROUP BY reaction
+            SELECT reaction, username FROM likes
+            WHERE target_type = ? AND target_id = ?
+            ORDER BY username COLLATE NOCASE
             """,
             (target_type, target_id),
         ).fetchall()
-        count_by_reaction = {row["reaction"]: row["quantity"] for row in counts}
+        users_by_reaction = {reaction: [] for reaction in REACTIONS}
+        for reaction in reactions:
+            if reaction["reaction"] in users_by_reaction:
+                users_by_reaction[reaction["reaction"]].append(reaction["username"])
         selected = connection.execute(
             """
             SELECT reaction FROM likes
@@ -792,10 +822,22 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             """,
             (user["username"], target_type, target_id),
         ).fetchone()
-        reaction_buttons = "".join(
-            f'<button type="submit" name="reaction" value="{esc(reaction)}" class="emoji-button {"selected" if selected and selected["reaction"] == reaction else ""}" aria-label="Curtir com {esc(reaction)}" title="{esc(reaction)}">{esc(reaction)} <span>{count_by_reaction.get(reaction, 0)}</span></button>'
-            for reaction in REACTIONS
-        )
+        buttons = []
+        for reaction in REACTIONS:
+            reacting_users = users_by_reaction[reaction]
+            user_list = ", ".join(reacting_users)
+            tooltip = f"{reaction}: {user_list}" if reacting_users else reaction
+            accessible_label = (
+                f"Curtir com {reaction}; {len(reacting_users)} reações"
+                + (f". Usuários: {user_list}" if user_list else "")
+            )
+            buttons.append(
+                f'<button type="submit" name="reaction" value="{esc(reaction)}" '
+                f'class="emoji-button {"selected" if selected and selected["reaction"] == reaction else ""}" '
+                f'aria-label="{esc(accessible_label)}" title="{esc(tooltip)}">'
+                f'{esc(reaction)} <span>{len(reacting_users)}</span></button>'
+            )
+        reaction_buttons = "".join(buttons)
         comments = connection.execute(
             """
             SELECT username, text, created_at
@@ -810,12 +852,17 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         )
         return f"""
         <div class="interactions">
-          <form method="post" action="/interacao/{target_type}/{target_id}/likear" class="reaction-form">{reaction_buttons}</form>
-          <form method="post" action="/interacao/{target_type}/{target_id}/comentar" class="comment-form">
-            <label class="sr-only" for="comment-{target_type}-{target_id}">Adicionar comentário</label>
-            <input id="comment-{target_type}-{target_id}" name="text" maxlength="500" placeholder="Escreva um comentário..." required>
-            <button type="submit">Comentar</button>
-          </form>
+          <div class="interaction-actions">
+            <form method="post" action="/interacao/{target_type}/{target_id}/likear" class="reaction-form">{reaction_buttons}</form>
+            <details class="comment-toggle">
+              <summary class="quiet-button">Comentar</summary>
+              <form method="post" action="/interacao/{target_type}/{target_id}/comentar" class="comment-form">
+                <label class="sr-only" for="comment-{target_type}-{target_id}">Adicionar comentário</label>
+                <input id="comment-{target_type}-{target_id}" name="text" maxlength="500" placeholder="Escreva um comentário..." required>
+                <button type="submit">Enviar</button>
+              </form>
+            </details>
+          </div>
           <ul class="comments">{comment_markup}</ul>
         </div>
         """
