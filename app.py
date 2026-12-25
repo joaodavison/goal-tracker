@@ -822,8 +822,14 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             for year in sorted(by_year, reverse=True):
                 owners = []
                 for owner in sorted(by_year[year], key=str.casefold):
-                    cards = "".join(self.visualization_goal_card(connection, goal, user) for goal in by_year[year][owner])
-                    owners.append(f'<section class="owner-group"><h3>{esc(owner)}</h3>{cards}</section>')
+                    owner_goals = by_year[year][owner]
+                    avatar = esc(owner_goals[0]["avatar"])
+                    cards = "".join(self.visualization_goal_card(connection, goal, user) for goal in owner_goals)
+                    owners.append(
+                        f'<section class="owner-group"><h3 class="owner-heading">'
+                        f'<img src="/static/avatars/{avatar}" alt=""><span>{esc(owner)}</span>'
+                        f'</h3>{cards}</section>'
+                    )
                 year_groups.append(f'<section class="year-group"><h2>{esc(year)}</h2>{"".join(owners)}</section>')
         content = f"""
         <section class="page-heading"><p class="eyebrow">Metas compartilhadas</p><h1>Visualização</h1><p class="muted">Acompanhe suas metas e as metas públicas da comunidade.</p></section>

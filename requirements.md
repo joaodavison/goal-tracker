@@ -94,6 +94,8 @@ Ao passar o mouse sobre um botão de reação com uma ou mais reações, devem s
 
 Na página de Visualização, as metas deverão estar organizadas por "ano" (agrupamento principal) e por usuário (agrupamento secundário).
 
+Cada grupo de usuário na página de Visualização deve exibir o avatar à esquerda do username.
+
 # Página de Resultados
 
 Na página de Resultados o usuário deve ver uma lista de metas conquistadas (status = Realizado).
