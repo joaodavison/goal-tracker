@@ -98,7 +98,6 @@ def page(title, content, user=None):
           <a href="/visualizacao">Visualização</a>
           <a href="/resultados">Resultados</a>
           <a href="/boas-metas">Boas metas</a>
-          <a href="/perfil">Perfil</a>
           <a href="/logout" class="logout">Sair</a>
         </nav>
         """
@@ -106,7 +105,12 @@ def page(title, content, user=None):
         navigation = '<nav><a href="/boas-metas">Boas metas</a></nav>'
     avatar = ""
     if user:
-        avatar = f'<img class="header-avatar" src="/static/avatars/{escape(user["avatar"])}" alt="Avatar de {escape(user["username"])}">'
+        avatar = (
+            f'<a class="header-profile" href="/perfil" title="Meu perfil" '
+            f'aria-label="Abrir meu perfil">'
+            f'<img class="header-avatar" src="/static/avatars/{escape(user["avatar"])}" '
+            f'alt="Avatar de {escape(user["username"])}"></a>'
+        )
     return f"""<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -707,8 +711,8 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
     def reaction_form(self, target_type, target_id):
         return f"""
         <form method="post" action="/interacao/{target_type}/{target_id}/likear" class="reaction-form">
-          <button type="submit" name="reaction" value="❤️">Coração</button>
-          <button type="submit" name="reaction" value="👍">Thumbs-up</button>
+          <button type="submit" name="reaction" value="❤️" class="emoji-button" title="Coração" aria-label="Curtir com coração">❤️</button>
+          <button type="submit" name="reaction" value="👍" class="emoji-button" title="Thumbs-up" aria-label="Curtir com thumbs-up">👍</button>
         </form>
         """
 
