@@ -12,14 +12,7 @@ HOST = "0.0.0.0"
 PORT = 8082
 DB_FILE = Path(__file__).resolve().parent / "goal-tracker.db"
 BASE_DIR = Path(__file__).resolve().parent
-AVATARS = [f"avatar-{number}.svg" for number in range(1, 9)]
-PALETTES = {
-    "azul": ("#1d4ed8", "#eff6ff", "#dbeafe"),
-    "verde": ("#15803d", "#f0fdf4", "#dcfce7"),
-    "violeta": ("#7e22ce", "#faf5ff", "#f3e8ff"),
-    "laranja": ("#c2410c", "#fff7ed", "#ffedd5"),
-    "rosa": ("#be185d", "#fdf2f8", "#fce7f3"),
-}
+AVATARS = [f"avatar-{number}.svg" for number in range(1, 21)]
 
 
 def database():
@@ -35,8 +28,7 @@ def initialize_database():
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 age INTEGER,
-                avatar TEXT NOT NULL DEFAULT 'avatar-1.svg',
-                palette TEXT NOT NULL DEFAULT 'azul'
+                avatar TEXT NOT NULL DEFAULT 'avatar-1.svg'
             );
             CREATE TABLE IF NOT EXISTS sessions (
                 token TEXT PRIMARY KEY,
@@ -81,6 +73,12 @@ def initialize_database():
             );
             """
         )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "palette" in columns:
+            connection.execute("ALTER TABLE users DROP COLUMN palette")
 
 
 def escape(value):
@@ -88,8 +86,6 @@ def escape(value):
 
 
 def page(title, content, user=None):
-    palette = user["palette"] if user else "azul"
-    primary, background, surface = PALETTES.get(palette, PALETTES["azul"])
     navigation = ""
     if user:
         navigation = """
@@ -118,7 +114,6 @@ def page(title, content, user=None):
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(title)} - Goal Tracker</title>
   <link rel="stylesheet" href="/static/style.css">
-  <style>:root{{--primary:{primary};--background:{background};--surface:{surface};}}</style>
 </head>
 <body>
   <header>
@@ -317,7 +312,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             user = connection.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
             if not user:
                 connection.execute(
-                    "INSERT INTO users(username, age, avatar, palette) VALUES (?, 0, 'avatar-1.svg', 'azul')",
+                    "INSERT INTO users(username, age, avatar) VALUES (?, 0, 'avatar-1.svg')",
                     (username,),
                 )
             token = secrets.token_hex(32)
@@ -333,11 +328,6 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             f'{"checked" if name == user["avatar"] else ""}><img src="/static/avatars/{escape(name)}" alt="Avatar"></label>'
             for name in AVATARS
         )
-        palette_options = "".join(
-            f'<label class="palette-option"><input type="radio" name="palette" value="{escape(name)}" '
-            f'{"checked" if name == user["palette"] else ""}><span class="palette-chip {escape(name)}"></span>{escape(name.title())}</label>'
-            for name in PALETTES
-        )
         content = f"""
         <section>
           <h1>Meu perfil</h1>
@@ -348,8 +338,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             <label>Idade
               <input name="age" type="number" min="0" max="120" value="{escape(user["age"] or 0)}" required>
             </label>
-            <fieldset><legend>Avatar</legend><div class="avatar-grid">{avatar_options}</div></fieldset>
-            <fieldset><legend>Paleta de cores</legend><div class="palette-grid">{palette_options}</div></fieldset>
+            <fieldset class="avatar-fieldset"><legend>Avatar</legend><div class="avatar-grid">{avatar_options}</div></fieldset>
             <button type="submit">Salvar perfil</button>
           </form>
         </section>
@@ -363,15 +352,12 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             age = 0
         avatar = values.get("avatar", "avatar-1.svg")
-        palette = values.get("palette", "azul")
         if avatar not in AVATARS:
             avatar = "avatar-1.svg"
-        if palette not in PALETTES:
-            palette = "azul"
         with database() as connection:
             connection.execute(
-                "UPDATE users SET age = ?, avatar = ?, palette = ? WHERE username = ?",
-                (age, avatar, palette, user["username"]),
+                "UPDATE users SET age = ?, avatar = ? WHERE username = ?",
+                (age, avatar, user["username"]),
             )
         self.send_redirect("/boas-metas")
 
@@ -391,72 +377,101 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 for step in steps:
                     step_rows += f"""
                     <li class="step-row">
-                      <form method="post" action="/steps/{step["id"]}/editar" class="inline-form">
-                        <input name="title" value="{escape(step["title"])}" required>
-                        <select name="status">
-                          {self.status_options(step["status"])}
-                        </select>
-                        <button type="submit">Salvar</button>
-                      </form>
-                      <form method="post" action="/steps/{step["id"]}/excluir" class="inline-form">
-                        <button type="submit" class="danger" onclick="return confirm('Excluir este step?')">Excluir</button>
-                      </form>
+                      <div class="step-summary">
+                        <strong>{escape(step["title"])}</strong>
+                        <span class="badge">{escape(step["status"])}</span>
+                      </div>
+                      <div class="step-actions">
+                        <details class="step-edit">
+                          <summary class="action-button">Editar</summary>
+                          <form method="post" action="/steps/{step["id"]}/editar" class="inline-form">
+                            <label>Step<input name="title" value="{escape(step["title"])}" required></label>
+                            <label>Status<select name="status">{self.status_options(step["status"])}</select></label>
+                            <button type="submit">Salvar</button>
+                          </form>
+                        </details>
+                        <form method="post" action="/steps/{step["id"]}/excluir">
+                          <button type="submit" class="danger" onclick="return confirm('Excluir este step?')">Excluir</button>
+                        </form>
+                      </div>
                     </li>
                     """
                 goal_cards.append(
                     f"""
                     <article class="card goal-card">
-                      <form method="post" action="/metas/{goal["id"]}/editar" class="form-grid">
-                        <label>Título<input name="title" value="{escape(goal["title"])}" required></label>
-                        <label>Descrição<textarea name="description" rows="3">{escape(goal["description"])}</textarea></label>
-                        <label>Ano<input name="year" type="number" min="1" max="9999" value="{escape(goal["year"])}" required></label>
-                        <label>Pontuação<input name="score" type="number" value="{escape(goal["score"])}" required></label>
-                        <label>Visibilidade
-                          <select name="visibility">
-                            <option value="pública" {"selected" if goal["visibility"] == "pública" else ""}>Pública</option>
-                            <option value="privada" {"selected" if goal["visibility"] == "privada" else ""}>Privada</option>
-                          </select>
-                        </label>
-                        <label>Status
-                          <select name="status">
-                            <option value="Não realizado" {"selected" if goal["status"] == "Não realizado" else ""}>Não realizado</option>
-                            <option value="Realizado" {"selected" if goal["status"] == "Realizado" else ""}>Realizado</option>
-                          </select>
-                        </label>
-                        <button type="submit">Salvar meta</button>
-                      </form>
-                      <form method="post" action="/metas/{goal["id"]}/excluir">
-                        <button type="submit" class="danger" onclick="return confirm('Excluir esta meta?')">Excluir meta</button>
-                      </form>
+                      <div class="goal-card-header">
+                        <div>
+                          <h2>{escape(goal["title"])}</h2>
+                          <p class="goal-description-text">{escape(goal["description"]) or "Sem descrição."}</p>
+                        </div>
+                        <div class="goal-actions">
+                          <form method="post" action="/metas/{goal["id"]}/excluir">
+                            <button type="submit" class="danger" onclick="return confirm('Excluir esta meta?')">Excluir</button>
+                          </form>
+                        </div>
+                      </div>
+                      <div class="goal-metadata">
+                        <span><strong>Ano:</strong> {escape(goal["year"])}</span>
+                        <span><strong>Pontuação:</strong> {escape(goal["score"])}</span>
+                        <span><strong>Visibilidade:</strong> {escape(goal["visibility"])}</span>
+                        <span><strong>Status:</strong> <span class="badge">{escape(goal["status"])}</span></span>
+                      </div>
+                      <details class="goal-edit">
+                        <summary class="action-button">Editar</summary>
+                        <form method="post" action="/metas/{goal["id"]}/editar" class="goal-form">
+                          <label class="goal-title">Título<input name="title" value="{escape(goal["title"])}" required></label>
+                          <label class="goal-description">Descrição<textarea name="description" rows="3">{escape(goal["description"])}</textarea></label>
+                          <label>Ano<input name="year" type="number" min="1" max="9999" value="{escape(goal["year"])}" required></label>
+                          <label>Pontuação<input name="score" type="number" value="{escape(goal["score"])}" required></label>
+                          <label>Visibilidade
+                            <select name="visibility">
+                              <option value="pública" {"selected" if goal["visibility"] == "pública" else ""}>Pública</option>
+                              <option value="privada" {"selected" if goal["visibility"] == "privada" else ""}>Privada</option>
+                            </select>
+                          </label>
+                          <label>Status
+                            <select name="status">
+                              <option value="Não realizado" {"selected" if goal["status"] == "Não realizado" else ""}>Não realizado</option>
+                              <option value="Realizado" {"selected" if goal["status"] == "Realizado" else ""}>Realizado</option>
+                            </select>
+                          </label>
+                          <button type="submit">Salvar</button>
+                        </form>
+                      </details>
                       <h3>Ofensiva</h3>
                       <ul class="step-list">{step_rows}</ul>
-                      <form method="post" action="/metas/{goal["id"]}/steps/criar" class="inline-form">
-                        <input name="title" placeholder="Novo step" required>
-                        <select name="status">{self.status_options("Não iniciado")}</select>
-                        <button type="submit">Adicionar step</button>
-                      </form>
+                      <details class="add-step-panel">
+                        <summary class="action-button">Adicionar step</summary>
+                        <form method="post" action="/metas/{goal["id"]}/steps/criar" class="inline-form">
+                          <label>Step<input name="title" placeholder="Nome do step" required></label>
+                          <label>Status<select name="status">{self.status_options("Não iniciado")}</select></label>
+                          <button type="submit">Adicionar</button>
+                        </form>
+                      </details>
                     </article>
                     """
                 )
         content = f"""
         <section>
           <h1>Gerenciamento</h1>
-          <article class="card">
-            <h2>Nova meta</h2>
-            <form method="post" action="/metas/criar" class="form-grid">
-              <label>Título<input name="title" required></label>
-              <label>Descrição<textarea name="description" rows="3"></textarea></label>
-              <label>Ano<input name="year" type="number" min="1" max="9999" value="2026" required></label>
-              <label>Pontuação<input name="score" type="number" value="0" required></label>
-              <label>Visibilidade
-                <select name="visibility"><option value="privada">Privada</option><option value="pública">Pública</option></select>
-              </label>
-              <label>Status
-                <select name="status"><option value="Não realizado">Não realizado</option><option value="Realizado">Realizado</option></select>
-              </label>
-              <button type="submit">Criar meta</button>
-            </form>
-          </article>
+          <details class="new-goal-panel">
+            <summary>Criar nova meta</summary>
+            <article class="card">
+              <form method="post" action="/metas/criar" class="goal-form">
+                <label class="goal-title">Título<input name="title" required></label>
+                <label class="goal-description">Descrição<textarea name="description" rows="3"></textarea></label>
+                <label>Ano<input name="year" type="number" min="1" max="9999" value="2026" required></label>
+                <label>Pontuação<input name="score" type="number" value="0" required></label>
+                <label>Visibilidade
+                  <select name="visibility"><option value="privada">Privada</option><option value="pública">Pública</option></select>
+                </label>
+                <label>Status
+                  <select name="status"><option value="Não realizado">Não realizado</option><option value="Realizado">Realizado</option></select>
+                </label>
+                <button type="submit">Criar meta</button>
+              </form>
+            </article>
+          </details>
           <div class="goal-grid">{''.join(goal_cards)}</div>
         </section>
         """

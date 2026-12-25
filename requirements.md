@@ -12,13 +12,12 @@ O site possui as seguintes páginas: "Gerenciamento", "Visualização", "Resulta
 
 # Usuários
 
-Cada usuário deve possuir: username, idade, avatar, paleta de cores.
+Cada usuário deve possuir: username, idade e avatar.
 
 O avatar deve ser selecionado a partir de um conjunto de imagens de rostos em baixa resolução.
 
 Ao entrar no site, o usuário deve ser questionado sobre seu username para realizar o login.
 
-As paginas para cada usuário logado devem utilizar a paleta de cores daquele usuário.
 
 # Metas
 
