@@ -911,7 +911,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                       </form>
                     </details>
                     <form method="post" action="/steps/{step["id"]}/status" class="step-status-form">
-                      <button type="submit" class="status-cycle-button"
+                      <button type="submit" class="status-cycle-button{" status-complete" if step["status"] == "Feito" else ""}"
                         aria-label="Status do step {esc(step["title"])}: {esc(step["status"])}. Avançar para {esc(STEP_STATUSES[(STEP_STATUSES.index(step["status"]) + 1) % len(STEP_STATUSES)])}"
                         title="Clique para avançar o status">{esc(step["status"])}</button>
                     </form>
@@ -952,7 +952,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             </details>
             <div class="goal-actions">
               <form method="post" action="/metas/{goal["id"]}/status">
-                <button type="submit" class="status-cycle-button"
+                <button type="submit" class="status-cycle-button{" status-complete" if goal["status"] == "Realizado" else ""}"
                   aria-label="Status da meta {esc(goal["title"])}: {esc(goal["status"])}. Avançar para {esc(GOAL_STATUSES[(GOAL_STATUSES.index(goal["status"]) + 1) % len(GOAL_STATUSES)])}"
                   title="Clique para alternar o status">{esc(goal["status"])}</button>
               </form>

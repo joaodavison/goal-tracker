@@ -347,6 +347,10 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   white-space: nowrap;
 }
 .status-cycle-button:hover { background: #e2e8f0; color: var(--ink); }
+.status-cycle-button.status-complete,
+.status-cycle-button.status-complete:hover {
+  color: #167447;
+}
 .goal-edit[open] { flex: 1; }
 .goal-form {
   display: grid;
