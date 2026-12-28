@@ -463,12 +463,14 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             self.create_goal(user)
             return
         parts = path.strip("/").split("/")
-        if len(parts) == 3 and parts[0] == "metas" and parts[2] in ("editar", "excluir"):
+        if len(parts) == 3 and parts[0] == "metas" and parts[2] in ("editar", "excluir", "status"):
             goal_id = self.parse_id(parts[1])
             if goal_id is None:
                 self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
             elif parts[2] == "editar":
                 self.update_goal(user, goal_id)
+            elif parts[2] == "status":
+                self.advance_goal_status(user, goal_id)
             else:
                 self.delete_goal(user, goal_id)
             return
@@ -479,12 +481,14 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self.create_step(user, goal_id)
             return
-        if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("editar", "excluir"):
+        if len(parts) == 3 and parts[0] == "steps" and parts[2] in ("editar", "excluir", "status"):
             step_id = self.parse_id(parts[1])
             if step_id is None:
                 self.error_page("Step não encontrado.", HTTPStatus.NOT_FOUND, user)
             elif parts[2] == "editar":
                 self.update_step(user, step_id)
+            elif parts[2] == "status":
+                self.advance_step_status(user, step_id)
             else:
                 self.delete_step(user, step_id)
             return
@@ -630,12 +634,6 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             except ValueError as error:
                 self.error_page(str(error), user=user)
                 return
-            steps = connection.execute(
-                "SELECT status FROM steps WHERE goal_id = ?",
-                (goal_id,),
-            ).fetchall()
-            if steps:
-                status = "Realizado" if all(step["status"] == "Feito" for step in steps) else "Não realizado"
             connection.execute(
                 """
                 UPDATE goals
@@ -648,6 +646,30 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 connection,
                 goal_id,
                 list(dict.fromkeys([user["username"], goal["owner"], *coowners])),
+            )
+        self.redirect("/gerenciamento")
+
+    def advance_goal_status(self, user, goal_id):
+        with database() as connection:
+            goal = connection.execute(
+                """
+                SELECT goals.status FROM goals
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE goals.id = ? AND goal_owners.username = ?
+                """,
+                (goal_id, user["username"]),
+            ).fetchone()
+            if not goal:
+                self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+                return
+            if goal["status"] not in GOAL_STATUSES:
+                self.error_page("O status atual da meta é inválido.", user=user)
+                return
+            current_index = GOAL_STATUSES.index(goal["status"])
+            next_status = GOAL_STATUSES[(current_index + 1) % len(GOAL_STATUSES)]
+            connection.execute(
+                "UPDATE goals SET status = ? WHERE id = ?",
+                (next_status, goal_id),
             )
         self.redirect("/gerenciamento")
 
@@ -744,6 +766,32 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             self.refresh_goal_status(connection, step["goal_id"])
         self.redirect("/gerenciamento")
 
+    def advance_step_status(self, user, step_id):
+        with database() as connection:
+            step = connection.execute(
+                """
+                SELECT steps.id, steps.goal_id, steps.status
+                FROM steps
+                JOIN goal_owners ON goal_owners.goal_id = steps.goal_id
+                WHERE steps.id = ? AND goal_owners.username = ?
+                """,
+                (step_id, user["username"]),
+            ).fetchone()
+            if not step:
+                self.error_page("Step não encontrado.", HTTPStatus.NOT_FOUND, user)
+                return
+            if step["status"] not in STEP_STATUSES:
+                self.error_page("O status atual do step é inválido.", user=user)
+                return
+            current_index = STEP_STATUSES.index(step["status"])
+            next_status = STEP_STATUSES[(current_index + 1) % len(STEP_STATUSES)]
+            connection.execute(
+                "UPDATE steps SET status = ? WHERE id = ?",
+                (next_status, step_id),
+            )
+            self.refresh_goal_status(connection, step["goal_id"])
+        self.redirect("/gerenciamento")
+
     def delete_step(self, user, step_id):
         with database() as connection:
             step = connection.execute(
@@ -777,9 +825,8 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             "SELECT status FROM steps WHERE goal_id = ?",
             (goal_id,),
         ).fetchall()
-        if steps:
-            status = "Realizado" if all(step["status"] == "Feito" for step in steps) else "Não realizado"
-            connection.execute("UPDATE goals SET status = ? WHERE id = ?", (status, goal_id))
+        if steps and all(step["status"] == "Feito" for step in steps):
+            connection.execute("UPDATE goals SET status = 'Realizado' WHERE id = ?", (goal_id,))
 
     @staticmethod
     def options(values, selected):
@@ -855,7 +902,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                   <div class="step-content">
                     <details class="step-edit">
                       <summary class="step-summary" aria-label="Editar step: {esc(step["title"])}" title="Clique no step para editar">
-                        <strong>{esc(step["title"])}</strong><span class="badge">{esc(step["status"])}</span>
+                        <strong>{esc(step["title"])}</strong>
                       </summary>
                       <form method="post" action="/steps/{step["id"]}/editar" class="step-form">
                         <label>Step<input name="title" value="{esc(step["title"])}" required maxlength="200"></label>
@@ -863,6 +910,11 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                         <button type="submit">Salvar</button>
                       </form>
                     </details>
+                    <form method="post" action="/steps/{step["id"]}/status" class="step-status-form">
+                      <button type="submit" class="status-cycle-button"
+                        aria-label="Status do step {esc(step["title"])}: {esc(step["status"])}. Avançar para {esc(STEP_STATUSES[(STEP_STATUSES.index(step["status"]) + 1) % len(STEP_STATUSES)])}"
+                        title="Clique para avançar o status">{esc(step["status"])}</button>
+                    </form>
                   </div>
                   <div class="step-actions">
                     <form method="post" action="/steps/{step["id"]}/excluir">
@@ -885,7 +937,6 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                   <span><strong>Ano</strong>{esc(goal["year"])}</span>
                   <span><strong>Pontuação</strong>{esc(goal["score"])}</span>
                   <span><strong>Visibilidade</strong>{esc(goal["visibility"])}</span>
-                  <span><strong>Status</strong><span class="badge">{esc(goal["status"])}</span></span>
                 </div>
               </summary>
               <form method="post" action="/metas/{goal["id"]}/editar" class="goal-form edit-goal-form">
@@ -899,9 +950,16 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 <button type="submit">Salvar</button>
               </form>
             </details>
-            <form method="post" action="/metas/{goal["id"]}/excluir">
-              <button type="submit" class="icon-delete" aria-label="Excluir meta: {esc(goal["title"])}" title="Excluir meta" onclick="return confirm('Excluir esta meta e seus steps?')">×</button>
-            </form>
+            <div class="goal-actions">
+              <form method="post" action="/metas/{goal["id"]}/status">
+                <button type="submit" class="status-cycle-button"
+                  aria-label="Status da meta {esc(goal["title"])}: {esc(goal["status"])}. Avançar para {esc(GOAL_STATUSES[(GOAL_STATUSES.index(goal["status"]) + 1) % len(GOAL_STATUSES)])}"
+                  title="Clique para alternar o status">{esc(goal["status"])}</button>
+              </form>
+              <form method="post" action="/metas/{goal["id"]}/excluir">
+                <button type="submit" class="icon-delete" aria-label="Excluir meta: {esc(goal["title"])}" title="Excluir meta" onclick="return confirm('Excluir esta meta e seus steps?')">×</button>
+              </form>
+            </div>
           </div>
           <section class="offensive">
             <h3>Ofensiva</h3>

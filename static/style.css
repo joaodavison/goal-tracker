@@ -300,7 +300,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 }
 .goal-card { min-width: 0; }
 .goal-card-header { display: flex; align-items: flex-start; gap: 10px; }
-.goal-card-header > form { flex: 0 0 auto; }
+.goal-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.goal-actions form { margin: 0; }
 .goal-card-header > .goal-edit { flex: 1; }
 .goal-card-header h2 { margin-bottom: 7px; overflow-wrap: anywhere; }
 .goal-copy p { margin: 0; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -334,6 +335,18 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   font-weight: 750;
   white-space: nowrap;
 }
+.status-cycle-button {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: #edf2f7;
+  color: #475467;
+  font-size: .78rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.status-cycle-button:hover { background: #e2e8f0; color: var(--ink); }
 .goal-edit[open] { flex: 1; }
 .goal-form {
   display: grid;
@@ -376,7 +389,7 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   border-bottom: 1px solid #edf0f4;
   font-size: .86rem;
 }
-.step-content { flex: 1; min-width: 0; }
+.step-content { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
 .step-edit { min-width: 0; }
 .step-edit > summary.step-summary {
   display: flex;
@@ -389,7 +402,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 .step-edit > summary.step-summary:hover strong { color: var(--accent); }
 .step-edit > summary.step-summary:focus-visible { outline: 2px solid #9dc0ff; outline-offset: 3px; border-radius: 4px; }
 .step-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.step-summary .badge { padding: 2px 7px; font-size: .72rem; }
+.step-status-form { flex: 0 0 auto; }
+.step-status-form .status-cycle-button { min-height: 26px; padding: 3px 7px; font-size: .72rem; }
 .step-actions { display: flex; align-items: flex-start; gap: 7px; }
 .icon-delete {
   width: 30px;

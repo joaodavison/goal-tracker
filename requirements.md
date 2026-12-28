@@ -64,9 +64,9 @@ Em telas de celular, o X de exclusão do step deve permanecer à direita do cont
 
 O formulário para adicionar steps deve aparecer apenas após o usuário escolher "Adicionar step".
 
-Na página de Gerenciamento, o usuário pode alterar o status dos steps e das metas.
+Na página de Gerenciamento, clicar no status de um step avança seu estado em ciclo: "Não iniciado", "Em andamento", "Feito" e novamente "Não iniciado". Clicar no status da meta alterna entre "Não realizado" e "Realizado", inclusive quando há steps pendentes.
 
-Na página de Gerenciamento, se o usuário marcar todos os steps de uma meta como "Feito", a meta deverá automaticamente ter seu status alterado para "Realizado".
+Na página de Gerenciamento, marcar todos os steps de uma meta como "Feito" altera automaticamente o status da meta para "Realizado".
 
 # Página de Visualização
 
