@@ -568,7 +568,9 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 
 @media (max-width: 780px) {
   .site-header { flex-wrap: wrap; gap: 8px 16px; padding-inline: 18px; }
-  nav { order: 3; width: 100%; gap: 5px 16px; }
+  nav { order: 3; width: 100%; min-width: 0; flex-wrap: nowrap; gap: 5px 16px; overflow-x: auto; }
+  nav a,
+  nav button.logout { flex: 0 0 auto; white-space: nowrap; }
   nav .logout { margin-left: 0; }
   .profile-link { margin-left: auto; }
   main { width: min(100% - 24px, 1120px); padding-top: 25px; }
@@ -581,6 +583,7 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 
 @media (max-width: 560px) {
   body { font-size: 15px; }
+  .brand > span { display: none; }
   .goal-form,
   .profile-form { grid-template-columns: 1fr; }
   .profile-form > label:first-of-type,
