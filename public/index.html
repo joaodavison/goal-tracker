@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Planeje metas, acompanhe seu progresso e celebre conquistas.">
+  <title>Goal Tracker</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#/">
+      <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"></circle>
+        <circle cx="16" cy="16" r="8" fill="none" stroke="currentColor" stroke-width="2"></circle>
+        <circle cx="16" cy="16" r="3" fill="currentColor"></circle>
+      </svg>
+      <span>Goal Tracker</span>
+    </a>
+    <nav id="main-navigation" aria-label="Navegação principal" hidden></nav>
+    <a id="profile-link" class="profile-link" href="#/perfil" aria-label="Abrir meu perfil" title="Meu perfil" hidden></a>
+  </header>
+  <main id="app" aria-live="polite">
+    <div class="empty-state"><p>Carregando o Goal Tracker…</p></div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

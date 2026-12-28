@@ -2,13 +2,9 @@ Instruções ao Copilot: não é necessário pedir autorização "allow" antes d
 
 # Geral
 
-O site Goal Tracker é uma página web que utiliza banco de dados SQLite.
+A versão publicada do Goal Tracker é um frontend estático em `public/`, servido pelo Firebase Hosting, com dados no PostgreSQL do Supabase. O cliente web usa somente a chave pública do Supabase; o acesso às tabelas é protegido por Supabase Auth e Row Level Security (RLS).
 
-O banco de dados fica no arquivo `goal-tracker.db`, na raiz do projeto.
-
-O servidor web é executado na porta `8082` e vinculado a todas as interfaces da rede local por meio do endereço `0.0.0.0`.
-
-Os arquivos `start.bat` e `start.sh` devem iniciar o servidor web. Na inicialização, o banco de dados e as tabelas devem ser criados caso ainda não existam.
+`app.py`, `start.bat` e `start.sh` permanecem disponíveis para executar a versão Python localmente. Essa versão pode usar SQLite local ou PostgreSQL via `DATABASE_URL`.
 
 O site possui as seguintes páginas: "Gerenciamento", "Visualização", "Resultados", "Boas metas".
 
@@ -22,11 +18,7 @@ Cada usuário deve possuir: username, idade e avatar.
 
 O avatar deve ser selecionado entre 33 imagens SVG de 64x64 pixels geradas pelo DiceBear, no estilo Avataaars, com perfis variados de homens, mulheres, meninos e meninas. As imagens devem ser armazenadas localmente no projeto.
 
-Ao entrar no site, o usuário deve ser questionado sobre seu username para realizar o login.
-
-Se o username informado já existir no banco de dados, o usuário deve ser direcionado diretamente para "Boas metas". Se for um novo username, deve preencher e salvar os dados na página "Meu perfil"; o usuário só deve ser acrescentado ao banco de dados após esse salvamento.
-
-Ao salvar os dados na página "Meu perfil", o usuário deve ser redirecionado para "Boas metas".
+O login da versão web deve usar email e senha pelo Supabase Auth. Uma conta nova pode criar um username, idade e avatar no perfil. Perfis que já existiam antes da migração precisam ser vinculados manualmente pelo administrador após verificar a identidade do usuário; username, por si só, não comprova a identidade.
 
 Na página "Meu perfil", deve haver um botão "Cancelar". Para um perfil novo, cancelar descarta o cadastro pendente; para um perfil existente, descarta as alterações não salvas e retorna a "Boas metas".
 
@@ -109,3 +101,17 @@ Na página de Resultados o usuário deve ver em ranking quantos pontos cada usu�
 # Página de Boas Metas
 
 A página de boas metas deve possuir um texto em parágrafos orientando que as regras precisam ser quantitativas e ter um prazo (ano) para conclusão. Dar exemplos ruins e bons.
+
+# Publicação no Firebase
+
+1. Configure `public/supabase-config.js` com a URL do projeto e a chave pública (publishable/anon) do Supabase. Nunca use a senha do banco nem a chave `service_role` no frontend.
+2. Execute `supabase_static_frontend.sql` no SQL Editor do projeto Supabase. O script prepara os vínculos de autenticação, as funções de escrita e as políticas RLS usadas pelo frontend.
+3. O projeto Firebase `goal-tracker-davison` está no plano Spark. O projeto padrão está selecionado em `.firebaserc`.
+4. Publique a pasta `public/` com `firebase deploy --only hosting`. O `firebase.json` já aponta para essa pasta; o site está em `https://goal-tracker-davison.web.app`.
+5. Supabase Authentication usa email/senha com confirmação de email habilitada. O Site URL e os Redirect URLs do projeto incluem os domínios `goal-tracker-davison.web.app` e `goal-tracker-davison.firebaseapp.com`; novos usuários precisam confirmar o email antes do primeiro login.
+6. Se um usuário existente for aprovado para acesso, localize seu UUID em Authentication > Users e faça o vínculo no SQL Editor:
+
+   ```sql
+   INSERT INTO private.user_auth_links(username, auth_user_id)
+   VALUES ('username-verificado', 'uuid-do-usuario-auth');
+   ```
