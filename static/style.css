@@ -342,6 +342,17 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 }
 .goal-form .goal-title,
 .goal-form .goal-description { grid-column: 1 / -1; }
+.coowner-fieldset { grid-column: 1 / -1; }
+.coowner-fieldset > .muted { margin: 0 0 10px; font-size: .82rem; }
+.coowner-list { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.coowner-list > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: .86rem;
+  font-weight: 550;
+}
+.coowner-list input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .edit-goal-form {
   margin-top: 12px;
   padding: 16px;
@@ -459,6 +470,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 .status-progress { background: #fff3d6; color: #936200; }
 .status-pending { background: #edf1f5; color: #667085; }
 .score-line { color: var(--muted); font-size: .85rem; }
+.shared-owners { color: var(--muted); font-size: .82rem; }
+.shared-owners strong { color: #475467; }
 .shared-steps { margin-top: 10px; }
 .shared-offensive > summary { cursor: pointer; }
 .shared-offensive > summary h5 { display: inline; margin: 0; }
@@ -540,7 +553,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   .profile-form > input:first-of-type,
   .avatar-fieldset,
   .goal-form .goal-title,
-  .goal-form .goal-description { grid-column: 1; }
+  .goal-form .goal-description,
+  .coowner-fieldset { grid-column: 1; }
   .shared-step-layout { grid-template-columns: 1fr; }
   .shared-step-actions { padding: 12px 0 0; border-top: 1px solid var(--line); border-left: 0; }
   .shared-step-actions .interaction-actions { align-items: center; flex-wrap: nowrap; flex-direction: row; }

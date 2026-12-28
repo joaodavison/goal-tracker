@@ -65,6 +65,13 @@ def initialize_database():
                 score INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(owner) REFERENCES users(username)
             );
+            CREATE TABLE IF NOT EXISTS goal_owners (
+                goal_id INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                PRIMARY KEY(goal_id, username),
+                FOREIGN KEY(goal_id) REFERENCES goals(id) ON DELETE CASCADE,
+                FOREIGN KEY(username) REFERENCES users(username)
+            );
             CREATE TABLE IF NOT EXISTS steps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 goal_id INTEGER NOT NULL,
@@ -92,9 +99,12 @@ def initialize_database():
             );
             CREATE INDEX IF NOT EXISTS goals_year_status_idx ON goals(year, status);
             CREATE INDEX IF NOT EXISTS goals_owner_year_idx ON goals(owner, year);
+            CREATE INDEX IF NOT EXISTS goal_owners_username_idx ON goal_owners(username, goal_id);
             CREATE INDEX IF NOT EXISTS steps_goal_idx ON steps(goal_id);
             CREATE INDEX IF NOT EXISTS comments_target_idx ON comments(target_type, target_id);
             CREATE INDEX IF NOT EXISTS likes_target_idx ON likes(target_type, target_id);
+            INSERT OR IGNORE INTO goal_owners(goal_id, username)
+            SELECT id, owner FROM goals;
             """
         )
 
@@ -212,7 +222,10 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             raise ValueError("O formulário enviado é inválido.")
         raw = self.rfile.read(length).decode("utf-8")
         fields = urllib.parse.parse_qs(raw, keep_blank_values=True)
-        return {key: values[-1].strip() for key, values in fields.items()}
+        return {
+            key: [value.strip() for value in values] if key == "coowners" else values[-1].strip()
+            for key, values in fields.items()
+        }
 
     def require_user(self):
         user = self.current_user()
@@ -506,15 +519,75 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             raise ValueError("Selecione um status e uma visibilidade válidos.")
         return title, description, year, status, visibility, score
 
+    @staticmethod
+    def selected_coowners(values, username):
+        selected = values.get("coowners", [])
+        if not isinstance(selected, list):
+            raise ValueError("A lista de co-proprietários é inválida.")
+        return list(dict.fromkeys(name for name in selected if name and name != username))
+
+    @staticmethod
+    def validate_coowners(connection, usernames, visibility):
+        if usernames and visibility != "pública":
+            raise ValueError("Somente metas públicas podem ser compartilhadas.")
+        if not usernames:
+            return
+        placeholders = ", ".join("?" for _ in usernames)
+        existing = {
+            row["username"]
+            for row in connection.execute(
+                f"SELECT username FROM users WHERE username IN ({placeholders})",
+                usernames,
+            )
+        }
+        if existing != set(usernames):
+            raise ValueError("Selecione apenas usuários existentes.")
+
+    @staticmethod
+    def save_goal_owners(connection, goal_id, usernames):
+        connection.execute("DELETE FROM goal_owners WHERE goal_id = ?", (goal_id,))
+        connection.executemany(
+            "INSERT INTO goal_owners(goal_id, username) VALUES (?, ?)",
+            ((goal_id, username) for username in usernames),
+        )
+
+    @staticmethod
+    def coowner_choices(connection, username, selected=(), original_owner=None):
+        selected = set(selected)
+        users = connection.execute(
+            "SELECT username FROM users WHERE username != ? ORDER BY username COLLATE NOCASE",
+            (username,),
+        ).fetchall()
+        if not users:
+            return '<p class="muted">Cadastre outros usuários para compartilhar metas.</p>'
+        return '<div class="coowner-list">' + "".join(
+            (
+                f'<label><input type="checkbox" checked disabled>'
+                f'<span>{esc(row["username"])} (responsável original)</span></label>'
+                f'<input type="hidden" name="coowners" value="{esc(row["username"])}">'
+                if row["username"] == original_owner
+                else f'<label><input type="checkbox" name="coowners" value="{esc(row["username"])}" '
+                f'{"checked" if row["username"] in selected else ""}>'
+                f'<span>{esc(row["username"])}</span></label>'
+            )
+            for row in users
+        ) + "</div>"
+
     def create_goal(self, user):
         try:
             values = self.read_form()
             goal = self.parse_goal_fields(values)
+            coowners = self.selected_coowners(values, user["username"])
         except (UnicodeDecodeError, ValueError) as error:
             self.error_page(str(error), user=user)
             return
         title, description, year, status, visibility, score = goal
         with database() as connection:
+            try:
+                self.validate_coowners(connection, coowners, visibility)
+            except ValueError as error:
+                self.error_page(str(error), user=user)
+                return
             connection.execute(
                 """
                 INSERT INTO goals(owner, title, description, year, status, visibility, score)
@@ -522,23 +595,40 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 """,
                 (user["username"], title, description, year, status, visibility, score),
             )
+            goal_id = connection.execute("SELECT last_insert_rowid()").fetchone()[0]
+            self.save_goal_owners(connection, goal_id, [user["username"], *coowners])
         self.redirect("/gerenciamento")
 
     def update_goal(self, user, goal_id):
         try:
             values = self.read_form()
             fields = self.parse_goal_fields(values)
+            coowners = self.selected_coowners(values, user["username"])
         except (UnicodeDecodeError, ValueError) as error:
             self.error_page(str(error), user=user)
             return
         title, description, year, status, visibility, score = fields
         with database() as connection:
             goal = connection.execute(
-                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                """
+                SELECT goals.id, goals.owner FROM goals
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE goals.id = ? AND goal_owners.username = ?
+                """,
                 (goal_id, user["username"]),
             ).fetchone()
             if not goal:
                 self.error_page("Meta não encontrada.", HTTPStatus.NOT_FOUND, user)
+                return
+            try:
+                other_coowners = list(dict.fromkeys([*coowners, goal["owner"]]))
+                self.validate_coowners(
+                    connection,
+                    [name for name in other_coowners if name != user["username"]],
+                    visibility,
+                )
+            except ValueError as error:
+                self.error_page(str(error), user=user)
                 return
             steps = connection.execute(
                 "SELECT status FROM steps WHERE goal_id = ?",
@@ -550,16 +640,25 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 """
                 UPDATE goals
                 SET title = ?, description = ?, year = ?, status = ?, visibility = ?, score = ?
-                WHERE id = ? AND owner = ?
+                WHERE id = ?
                 """,
-                (title, description, year, status, visibility, score, goal_id, user["username"]),
+                (title, description, year, status, visibility, score, goal_id),
+            )
+            self.save_goal_owners(
+                connection,
+                goal_id,
+                list(dict.fromkeys([user["username"], goal["owner"], *coowners])),
             )
         self.redirect("/gerenciamento")
 
     def delete_goal(self, user, goal_id):
         with database() as connection:
             goal = connection.execute(
-                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                """
+                SELECT goals.id FROM goals
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE goals.id = ? AND goal_owners.username = ?
+                """,
                 (goal_id, user["username"]),
             ).fetchone()
             if not goal:
@@ -596,7 +695,11 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             return
         with database() as connection:
             goal = connection.execute(
-                "SELECT id FROM goals WHERE id = ? AND owner = ?",
+                """
+                SELECT goals.id FROM goals
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE goals.id = ? AND goal_owners.username = ?
+                """,
                 (goal_id, user["username"]),
             ).fetchone()
             if not goal:
@@ -624,8 +727,10 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             step = connection.execute(
                 """
                 SELECT steps.id, steps.goal_id
-                FROM steps JOIN goals ON goals.id = steps.goal_id
-                WHERE steps.id = ? AND goals.owner = ?
+                FROM steps
+                JOIN goals ON goals.id = steps.goal_id
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE steps.id = ? AND goal_owners.username = ?
                 """,
                 (step_id, user["username"]),
             ).fetchone()
@@ -644,8 +749,10 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             step = connection.execute(
                 """
                 SELECT steps.id, steps.goal_id
-                FROM steps JOIN goals ON goals.id = steps.goal_id
-                WHERE steps.id = ? AND goals.owner = ?
+                FROM steps
+                JOIN goals ON goals.id = steps.goal_id
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE steps.id = ? AND goal_owners.username = ?
                 """,
                 (step_id, user["username"]),
             ).fetchone()
@@ -684,10 +791,34 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
     def management_page(self, user):
         with database() as connection:
             goals = connection.execute(
-                "SELECT * FROM goals WHERE owner = ? ORDER BY year DESC, title COLLATE NOCASE",
+                """
+                SELECT goals.* FROM goals
+                JOIN goal_owners ON goal_owners.goal_id = goals.id
+                WHERE goal_owners.username = ?
+                ORDER BY goals.year DESC, goals.title COLLATE NOCASE
+                """,
                 (user["username"],),
             ).fetchall()
-            cards = [self.management_goal_card(connection, goal) for goal in goals]
+            cards = [
+                self.management_goal_card(
+                    connection,
+                    goal,
+                    self.coowner_choices(
+                        connection,
+                        user["username"],
+                        [
+                            row["username"]
+                            for row in connection.execute(
+                                "SELECT username FROM goal_owners WHERE goal_id = ? AND username != ?",
+                                (goal["id"], user["username"]),
+                            )
+                        ],
+                        goal["owner"],
+                    ),
+                )
+                for goal in goals
+            ]
+            create_coowner_choices = self.coowner_choices(connection, user["username"])
         content = f"""
         <section class="page-heading">
           <p class="eyebrow">Seu planejamento</p>
@@ -702,6 +833,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             <label>Ano<input name="year" type="number" min="1" max="9999" value="{date.today().year}" required></label>
             <label>Pontuação<input name="score" type="number" value="0" required></label>
             <label>Visibilidade<select name="visibility">{self.options(VISIBILITIES, "privada")}</select></label>
+            <fieldset class="coowner-fieldset"><legend>Compartilhar com</legend><p class="muted">Disponível somente para metas públicas.</p>{create_coowner_choices}</fieldset>
             <label>Status<select name="status">{self.options(GOAL_STATUSES, GOAL_STATUSES[0])}</select></label>
             <button type="submit">Criar meta</button>
           </form>
@@ -710,7 +842,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         """
         self.send_html(page("Gerenciamento", content, user))
 
-    def management_goal_card(self, connection, goal):
+    def management_goal_card(self, connection, goal, coowner_choices):
         steps = connection.execute(
             "SELECT * FROM steps WHERE goal_id = ? ORDER BY id",
             (goal["id"],),
@@ -762,6 +894,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 <label>Ano<input name="year" type="number" min="1" max="9999" value="{esc(goal["year"])}" required></label>
                 <label>Pontuação<input name="score" type="number" value="{esc(goal["score"])}" required></label>
                 <label>Visibilidade<select name="visibility">{self.options(VISIBILITIES, goal["visibility"])}</select></label>
+                <fieldset class="coowner-fieldset"><legend>Compartilhar com</legend><p class="muted">Disponível somente para metas públicas. Co-proprietários podem editar e excluir esta meta.</p>{coowner_choices}</fieldset>
                 <label>Status<select name="status">{self.options(GOAL_STATUSES, goal["status"])}</select></label>
                 <button type="submit">Salvar</button>
               </form>
@@ -788,21 +921,34 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
     def can_view_target(self, connection, target_type, target_id, username):
         if target_type == "goal":
             row = connection.execute(
-                "SELECT owner, visibility FROM goals WHERE id = ?",
-                (target_id,),
+                """
+                SELECT goals.visibility,
+                       EXISTS (
+                           SELECT 1 FROM goal_owners
+                           WHERE goal_owners.goal_id = goals.id
+                             AND goal_owners.username = ?
+                       ) AS is_owner
+                FROM goals WHERE goals.id = ?
+                """,
+                (username, target_id),
             ).fetchone()
         elif target_type == "step":
             row = connection.execute(
                 """
-                SELECT goals.owner, goals.visibility
+                SELECT goals.visibility,
+                       EXISTS (
+                           SELECT 1 FROM goal_owners
+                           WHERE goal_owners.goal_id = goals.id
+                             AND goal_owners.username = ?
+                       ) AS is_owner
                 FROM steps JOIN goals ON goals.id = steps.goal_id
                 WHERE steps.id = ?
                 """,
-                (target_id,),
+                (username, target_id),
             ).fetchone()
         else:
             return False
-        return bool(row and (row["owner"] == username or row["visibility"] == "pública"))
+        return bool(row and (row["is_owner"] or row["visibility"] == "pública"))
 
     def visualization_page(self, user):
         with database() as connection:
@@ -810,7 +956,12 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 """
                 SELECT goals.*, users.avatar
                 FROM goals JOIN users ON users.username = goals.owner
-                WHERE goals.owner = ? OR goals.visibility = 'pública'
+                WHERE goals.visibility = 'pública'
+                   OR EXISTS (
+                       SELECT 1 FROM goal_owners
+                       WHERE goal_owners.goal_id = goals.id
+                         AND goal_owners.username = ?
+                   )
                 ORDER BY goals.year DESC, goals.owner COLLATE NOCASE, goals.title COLLATE NOCASE
                 """,
                 (user["username"],),
@@ -824,7 +975,21 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 for owner in sorted(by_year[year], key=str.casefold):
                     owner_goals = by_year[year][owner]
                     avatar = esc(owner_goals[0]["avatar"])
-                    cards = "".join(self.visualization_goal_card(connection, goal, user) for goal in owner_goals)
+                    cards = "".join(
+                        self.visualization_goal_card(
+                            connection,
+                            goal,
+                            user,
+                            [
+                                row["username"]
+                                for row in connection.execute(
+                                    "SELECT username FROM goal_owners WHERE goal_id = ? ORDER BY username COLLATE NOCASE",
+                                    (goal["id"],),
+                                )
+                            ],
+                        )
+                        for goal in owner_goals
+                    )
                     owners.append(
                         f'<section class="owner-group"><h3 class="owner-heading">'
                         f'<img src="/static/avatars/{avatar}" alt=""><span>{esc(owner)}</span>'
@@ -837,7 +1002,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         """
         self.send_html(page("Visualização", content, user))
 
-    def visualization_goal_card(self, connection, goal, user):
+    def visualization_goal_card(self, connection, goal, user, owners):
         steps = connection.execute(
             "SELECT * FROM steps WHERE goal_id = ? ORDER BY id",
             (goal["id"],),
@@ -851,6 +1016,7 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 {self.status_icon(goal["status"])}
               </div>
               <p class="score-line">{esc(goal["score"])} pontos</p>
+              <p class="shared-owners"><strong>Responsáveis:</strong> {esc(", ".join(owners))}</p>
               <section class="offensive">
                 <details class="shared-offensive">
                   <summary><h5>Ofensiva</h5></summary>
@@ -1013,10 +1179,25 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
         with database() as connection:
             achieved = connection.execute(
                 """
-                SELECT goals.owner, goals.title, goals.year, goals.score
+                SELECT (
+                           SELECT group_concat(username, ', ')
+                           FROM (
+                               SELECT username FROM goal_owners
+                               WHERE goal_owners.goal_id = goals.id
+                               ORDER BY username COLLATE NOCASE
+                           )
+                       ) AS owner,
+                       goals.title, goals.year, goals.score
                 FROM goals
                 WHERE goals.status = 'Realizado'
-                  AND (goals.owner = ? OR goals.visibility = 'pública')
+                  AND (
+                      goals.visibility = 'pública'
+                      OR EXISTS (
+                          SELECT 1 FROM goal_owners
+                          WHERE goal_owners.goal_id = goals.id
+                            AND goal_owners.username = ?
+                      )
+                  )
                 ORDER BY goals.year DESC, goals.owner COLLATE NOCASE, goals.title COLLATE NOCASE
                 """,
                 (user["username"],),
@@ -1029,8 +1210,10 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
                 row["year"]
                 for row in connection.execute(
                     """
-                    SELECT DISTINCT year FROM goals
-                    WHERE status = 'Realizado' AND (owner = ? OR visibility = 'pública')
+                    SELECT DISTINCT goals.year FROM goals
+                    JOIN goal_owners ON goal_owners.goal_id = goals.id
+                    WHERE goals.status = 'Realizado'
+                      AND (goal_owners.username = ? OR goals.visibility = 'pública')
                     """,
                     (user["username"],),
                 )
@@ -1040,11 +1223,13 @@ class GoalTrackerHandler(http.server.BaseHTTPRequestHandler):
             for year in years:
                 rows = connection.execute(
                     """
-                    SELECT owner, COUNT(*) AS goal_count, COALESCE(SUM(score), 0) AS points
+                    SELECT goal_owners.username AS owner, COUNT(*) AS goal_count,
+                           COALESCE(SUM(goals.score), 0) AS points
                     FROM goals
-                    WHERE status = 'Realizado' AND year = ?
-                      AND (owner = ? OR visibility = 'pública')
-                    GROUP BY owner
+                    JOIN goal_owners ON goal_owners.goal_id = goals.id
+                    WHERE goals.status = 'Realizado' AND goals.year = ?
+                      AND (goal_owners.username = ? OR goals.visibility = 'pública')
+                    GROUP BY goal_owners.username
                     ORDER BY goal_count DESC, points DESC, owner COLLATE NOCASE
                     """,
                     (year, user["username"]),

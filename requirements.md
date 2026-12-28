@@ -34,7 +34,7 @@ O perfil deve ser aberto ao clicar no avatar exibido no cabeçalho; não deve ha
 
 # Metas
 
-Cada meta deve possuir: owner, título, descrição, ano, status, visibilidade (pública, privada) e pontuação.
+Cada meta deve possuir: owner, título, descrição, ano, status, visibilidade (pública, privada) e pontuação. Metas públicas podem ter mais de um co-proprietário; metas privadas permanecem acessíveis apenas ao seu proprietário.
 
 A meta deve estar associada a um conjunto de 0 ou mais "steps", em um grupo chamado "Ofensiva", e cada "step" deve possuir status: Feito, Em andamento, Não iniciado.
 
@@ -42,7 +42,9 @@ A meta deve possuir um status: "Não realizado", "Realizado".
 
 # Página de Gerenciamento
 
-Na página de Gerenciamento, o usuário pode visualizar apenas as suas metas (owner = username).
+Na página de Gerenciamento, o usuário pode visualizar metas das quais é proprietário ou co-proprietário.
+
+Na página de Gerenciamento, os proprietários podem compartilhar uma meta pública com outros usuários. O responsável original permanece como co-proprietário. Todos os co-proprietários podem visualizar, editar e excluir a meta e seus steps. Remover um co-proprietário revoga esse acesso.
 
 O formulário para criar uma meta deve ficar oculto até o usuário clicar no botão "Criar nova meta".
 
@@ -68,7 +70,7 @@ Na página de Gerenciamento, se o usuário marcar todos os steps de uma meta com
 
 # Página de Visualização
 
-Na página de Visualização, o usuário pode ver todas as suas metas e as metas públicas dos outros usuários. As privadas dos outros usuários não podem ser vistas.
+Na página de Visualização, o usuário pode ver todas as metas das quais é proprietário ou co-proprietário e as metas públicas dos outros usuários. As privadas dos outros usuários não podem ser vistas.
 
 Na página de Visualização, o usuário pode ver os steps de cada meta, em um grupo chamado "Ofensiva".
 
@@ -98,11 +100,11 @@ Cada grupo de usuário na página de Visualização deve exibir o avatar à esqu
 
 # Página de Resultados
 
-Na página de Resultados o usuário deve ver uma lista de metas conquistadas (status = Realizado).
+Na página de Resultados o usuário deve ver uma lista de metas conquistadas (status = Realizado) das quais é proprietário ou co-proprietário, além de metas públicas.
 
-Na página de Resultados o usuário deve ver em ranking quantas metas cada usuário atingiu no ano atual (em destaque) e em cada outro ano.
+Na página de Resultados o usuário deve ver em ranking quantas metas cada usuário atingiu no ano atual (em destaque) e em cada outro ano. Cada co-proprietário recebe crédito pela meta compartilhada.
 
-Na página de Resultados o usuário deve ver em ranking quantos pontos cada usuário atingiu no ano atual (em destaque) e em cada outro ano.
+Na página de Resultados o usuário deve ver em ranking quantos pontos cada usuário atingiu no ano atual (em destaque) e em cada outro ano. A pontuação da meta compartilhada é atribuída a cada co-proprietário.
 
 # Página de Boas Metas
 
