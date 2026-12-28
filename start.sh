@@ -1,4 +1,7 @@
 #!/usr/bin/env sh
 set -e
 cd "$(dirname "$0")"
-python3 app.py
+if [ -x .venv/bin/python ]; then
+  exec .venv/bin/python app.py
+fi
+exec python3 app.py
