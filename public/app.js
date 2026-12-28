@@ -2,7 +2,9 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./supabase-config.js";
 
 const app = document.querySelector("#app");
+const siteHeader = document.querySelector(".site-header");
 const navigation = document.querySelector("#main-navigation");
+const notificationArea = document.querySelector("#notification-area");
 const profileLink = document.querySelector("#profile-link");
 const avatars = Array.from({ length: 33 }, (_, index) => `avatar-${index + 1}.svg`);
 const goalStatuses = ["Não realizado", "Realizado"];
@@ -16,7 +18,12 @@ const state = {
   notice: "",
   busy: false,
   recoveryMode: false,
+  notifications: [],
+  unreadNotificationCount: 0,
+  notificationsOpen: false,
+  notificationError: "",
 };
+let notificationPollingTimer = null;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -26,6 +33,33 @@ function escapeHtml(value) {
     '"': "&quot;",
     "'": "&#39;",
   })[character]);
+}
+
+function formatNotificationTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(date);
+}
+
+function renderNotificationArea() {
+  const unreadCount = state.unreadNotificationCount;
+  const notificationItems = state.notifications.map((notification) => `
+    <li class="notification-item${notification.read_at ? "" : " unread"}">
+      <p>${escapeHtml(notification.message)}</p>
+      <time datetime="${escapeHtml(notification.created_at)}">${escapeHtml(formatNotificationTime(notification.created_at))}</time>
+    </li>`).join("");
+  const emptyMessage = state.notificationError ? "" : '<li class="notification-empty">Você não tem notificações.</li>';
+
+  notificationArea.innerHTML = `
+    <button type="button" class="notification-button" data-action="toggle-notifications" aria-label="Notificações${unreadCount ? `, ${unreadCount} não lidas` : ""}" aria-expanded="${state.notificationsOpen}" aria-controls="notification-panel" title="Notificações">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg>
+      ${unreadCount ? `<span class="notification-badge" aria-hidden="true">${unreadCount > 99 ? "99+" : unreadCount}</span>` : ""}
+    </button>
+    <section id="notification-panel" class="notification-panel" aria-label="Lista de notificações" ${state.notificationsOpen ? "" : "hidden"}>
+      <h2>Notificações</h2>
+      ${state.notificationError ? `<p class="notification-error" role="alert">Não foi possível carregar as notificações: ${escapeHtml(state.notificationError)}</p>` : ""}
+      <ul class="notification-list">${notificationItems || emptyMessage}</ul>
+    </section>`;
 }
 
 function passwordRecoveryPage() {
@@ -73,8 +107,12 @@ function avatarChoices(selected) {
 function updateHeader() {
   const isLoggedIn = Boolean(state.session);
   const hasProfile = Boolean(state.profile);
+  siteHeader.classList.toggle("has-notifications", hasProfile);
   navigation.hidden = false;
   profileLink.hidden = !hasProfile;
+  notificationArea.hidden = !hasProfile;
+  if (hasProfile) renderNotificationArea();
+  else notificationArea.innerHTML = "";
   if (!isLoggedIn) {
     navigation.innerHTML = `<a href="#/boas-metas">Boas metas</a><a href="#/">Entrar</a>`;
     return;
@@ -429,19 +467,58 @@ async function loadData() {
   state.data = Object.fromEntries(tables.map((table, index) => [table === "goal_owners" ? "goalOwners" : table, results[index].data ?? []]));
 }
 
+async function loadNotifications() {
+  if (!state.profile) return;
+  const [notificationsResult, unreadCountResult] = await Promise.all([
+    state.client.from("notifications")
+      .select("id, message, created_at, read_at")
+      .eq("recipient_username", state.profile.username)
+      .order("created_at", { ascending: false })
+      .limit(30),
+    state.client.from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("recipient_username", state.profile.username)
+      .is("read_at", null),
+  ]);
+  const error = notificationsResult.error || unreadCountResult.error;
+  if (error) {
+    state.notificationError = error.message || "Falha ao carregar notificações.";
+    renderNotificationArea();
+    throw error;
+  }
+  state.notifications = notificationsResult.data ?? [];
+  state.unreadNotificationCount = unreadCountResult.count ?? 0;
+  state.notificationError = "";
+  renderNotificationArea();
+}
+
+function startNotificationPolling() {
+  if (notificationPollingTimer !== null) return;
+  notificationPollingTimer = window.setInterval(() => {
+    if (!state.profile || document.visibilityState === "hidden") return;
+    void loadNotifications().catch((error) => {
+      state.notificationError = error.message || "Falha ao atualizar notificações.";
+      renderNotificationArea();
+    });
+  }, 30_000);
+}
+
+function stopNotificationPolling() {
+  if (notificationPollingTimer === null) return;
+  window.clearInterval(notificationPollingTimer);
+  notificationPollingTimer = null;
+}
+
 async function renderRoute() {
+  state.notificationsOpen = false;
   updateHeader();
   if (state.recoveryMode) {
     app.innerHTML = passwordRecoveryPage();
     return;
   }
   const route = currentRoute();
-  if (route === "/boas-metas") {
-    app.innerHTML = renderGoodGoals();
-    return;
-  }
   if (!state.session) {
-    app.innerHTML = loginPage();
+    app.innerHTML = route === "/boas-metas" ? renderGoodGoals() : loginPage();
     return;
   }
 
@@ -452,6 +529,24 @@ async function renderRoute() {
     return;
   }
   updateHeader();
+  if (state.profile) {
+    try {
+      await loadNotifications();
+    } catch (error) {
+      state.notificationError = error.message || "Falha ao carregar notificações.";
+      renderNotificationArea();
+    }
+    startNotificationPolling();
+  } else {
+    stopNotificationPolling();
+    state.notifications = [];
+    state.unreadNotificationCount = 0;
+    state.notificationError = "";
+  }
+  if (route === "/boas-metas") {
+    app.innerHTML = renderGoodGoals();
+    return;
+  }
   if (!state.profile) {
     app.innerHTML = profilePage();
     return;
@@ -594,12 +689,36 @@ async function submitForm(form) {
 
 async function runAction(button) {
   const action = button.dataset.action;
+  if (action === "toggle-notifications") {
+    state.notificationsOpen = !state.notificationsOpen;
+    if (state.notificationsOpen) {
+      await loadNotifications();
+      if (state.unreadNotificationCount) {
+        const { error } = await state.client.rpc("web_mark_notifications_read", {
+          p_notification_ids: null,
+        });
+        if (error) throw error;
+        const readAt = new Date().toISOString();
+        state.notifications = state.notifications.map((notification) => (
+          notification.read_at ? notification : { ...notification, read_at: readAt }
+        ));
+        state.unreadNotificationCount = 0;
+      }
+    }
+    renderNotificationArea();
+    return;
+  }
   if (action === "logout") {
     const { error } = await state.client.auth.signOut();
     if (error) throw error;
+    stopNotificationPolling();
     state.session = null;
     state.profile = null;
     state.data = null;
+    state.notifications = [];
+    state.unreadNotificationCount = 0;
+    state.notificationsOpen = false;
+    state.notificationError = "";
     go("/");
     await renderRoute();
     return;
@@ -739,7 +858,9 @@ function updateVisibilityFields(event) {
 
 function showConfigurationError() {
   navigation.hidden = true;
+  notificationArea.hidden = true;
   profileLink.hidden = true;
+  siteHeader.classList.remove("has-notifications");
   app.innerHTML = `
     <section class="empty-state">
       <h1>Configure o acesso ao Supabase</h1>
@@ -761,6 +882,13 @@ async function boot() {
     auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true },
   });
   state.client.auth.onAuthStateChange((event, session) => {
+    if (state.session?.user.id !== session?.user.id) {
+      stopNotificationPolling();
+      state.notifications = [];
+      state.unreadNotificationCount = 0;
+      state.notificationsOpen = false;
+      state.notificationError = "";
+    }
     state.session = session;
     if (event === "PASSWORD_RECOVERY") state.recoveryMode = true;
     state.profile = null;
@@ -778,6 +906,11 @@ async function boot() {
 
 document.addEventListener("submit", (event) => void handleSubmit(event));
 document.addEventListener("click", (event) => void handleClick(event));
+document.addEventListener("click", (event) => {
+  if (!state.notificationsOpen || event.target.closest("#notification-area")) return;
+  state.notificationsOpen = false;
+  renderNotificationArea();
+});
 document.addEventListener("change", updateVisibilityFields);
 window.addEventListener("hashchange", () => void renderRoute());
 void boot();

@@ -105,7 +105,7 @@ A página de boas metas deve possuir um texto em parágrafos orientando que as r
 # Publicação no Firebase
 
 1. Configure `public/supabase-config.js` com a URL do projeto e a chave pública (publishable/anon) do Supabase. Nunca use a senha do banco nem a chave `service_role` no frontend.
-2. Execute `supabase_static_frontend.sql` no SQL Editor do projeto Supabase. O script prepara os vínculos de autenticação, as funções de escrita e as políticas RLS usadas pelo frontend.
+2. Execute `supabase_static_frontend.sql` e, em seguida, `supabase_notifications.sql` no SQL Editor do projeto Supabase. O primeiro prepara os vínculos de autenticação, as funções de escrita e as políticas RLS; o segundo adiciona notificações persistentes para atividades em metas públicas.
 3. O projeto Firebase `goal-tracker-davison` está no plano Spark. O projeto padrão está selecionado em `.firebaserc`.
 4. Publique a pasta `public/` com `firebase deploy --only hosting`. O `firebase.json` já aponta para essa pasta; o site está em `https://goal-tracker-davison.web.app`.
 5. Supabase Authentication usa email/senha com confirmação de email habilitada. O Site URL e os Redirect URLs do projeto incluem os domínios `goal-tracker-davison.web.app` e `goal-tracker-davison.firebaseapp.com`; novos usuários precisam confirmar o email antes do primeiro login.
