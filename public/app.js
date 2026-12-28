@@ -227,7 +227,7 @@ function managementGoalCard(goal) {
           ${goalForm(goal)}
         </details>
         <div class="goal-actions">
-          <button type="button" class="status-cycle-button" data-action="goal-status" data-id="${goal.id}" aria-label="Status da meta ${escapeHtml(goal.title)}: ${escapeHtml(goal.status)}. Avançar para ${escapeHtml(nextGoalStatus)}" title="Clique para alternar o status">${escapeHtml(goal.status)}</button>
+          <button type="button" class="status-cycle-button${goal.status === "Realizado" ? " status-complete" : ""}" data-action="goal-status" data-id="${goal.id}" aria-label="Status da meta ${escapeHtml(goal.title)}: ${escapeHtml(goal.status)}. Avançar para ${escapeHtml(nextGoalStatus)}" title="Clique para alternar o status">${escapeHtml(goal.status)}</button>
           <button type="button" class="icon-delete" data-action="delete-goal" data-id="${goal.id}" aria-label="Excluir meta: ${escapeHtml(goal.title)}" title="Excluir meta">×</button>
         </div>
       </div>
@@ -238,9 +238,11 @@ function managementGoalCard(goal) {
           return `<li class="step-row">
             <div class="step-content">
               ${stepEditor(step, goal.id)}
-              <button type="button" class="status-cycle-button" data-action="step-status" data-id="${step.id}" aria-label="Status do step ${escapeHtml(step.title)}: ${escapeHtml(step.status)}. Avançar para ${escapeHtml(next)}" title="Clique para avançar o status">${escapeHtml(step.status)}</button>
             </div>
-            <div class="step-actions"><button type="button" class="icon-delete" data-action="delete-step" data-id="${step.id}" aria-label="Excluir step: ${escapeHtml(step.title)}" title="Excluir step">×</button></div>
+            <div class="step-actions">
+              <button type="button" class="status-cycle-button${step.status === "Feito" ? " status-complete" : ""}${step.status === "Em andamento" ? " status-in-progress" : ""}" data-action="step-status" data-id="${step.id}" aria-label="Status do step ${escapeHtml(step.title)}: ${escapeHtml(step.status)}. Avançar para ${escapeHtml(next)}" title="Clique para avançar o status">${escapeHtml(step.status)}</button>
+              <button type="button" class="icon-delete" data-action="delete-step" data-id="${step.id}" aria-label="Excluir step: ${escapeHtml(step.title)}" title="Excluir step">×</button>
+            </div>
           </li>`;
         }).join("") : '<li class="muted step-empty">Nenhum step adicionado.</li>'}</ul>
         <details class="add-step">

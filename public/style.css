@@ -362,6 +362,10 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   white-space: nowrap;
 }
 .status-cycle-button:hover { background: #e2e8f0; color: var(--ink); }
+.status-cycle-button.status-complete,
+.status-cycle-button.status-complete:hover { color: #167447; }
+.status-cycle-button.status-in-progress,
+.status-cycle-button.status-in-progress:hover { color: #ca6124; }
 .goal-edit[open] { flex: 1; }
 .goal-form {
   display: grid;
@@ -418,8 +422,8 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
 .step-edit > summary.step-summary:focus-visible { outline: 2px solid #9dc0ff; outline-offset: 3px; border-radius: 4px; }
 .step-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .step-status-form { flex: 0 0 auto; }
-.step-status-form .status-cycle-button { min-height: 26px; padding: 3px 7px; font-size: .72rem; }
-.step-actions { display: flex; align-items: flex-start; gap: 7px; }
+.step-actions .status-cycle-button { min-height: 26px; padding: 3px 7px; font-size: .72rem; }
+.step-actions { display: flex; align-items: center; gap: 7px; }
 .icon-delete {
   width: 30px;
   min-width: 30px;
@@ -489,6 +493,7 @@ legend { padding: 0 6px; font-size: .9rem; font-weight: 750; }
   width: 23px;
   height: 23px;
   flex: 0 0 23px;
+  margin-left: auto;
   place-items: center;
   border-radius: 50%;
   font-size: .82rem;
