@@ -39,6 +39,25 @@ AS $$
     WHERE auth_link.username <> p_actor_username
 $$;
 
+CREATE OR REPLACE FUNCTION private.notify_new_user_signup()
+RETURNS TRIGGER
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    IF auth.uid() IS NULL OR NEW.auth_user_id IS DISTINCT FROM auth.uid() THEN
+        RETURN NEW;
+    END IF;
+
+    PERFORM private.broadcast_public_notification(
+        NEW.username,
+        format('%s cadastrou-se no Goal Tracker.', NEW.username)
+    );
+    RETURN NEW;
+END
+$$;
+
 CREATE OR REPLACE FUNCTION private.notify_public_goal_activity()
 RETURNS TRIGGER
 LANGUAGE PLPGSQL
@@ -133,6 +152,12 @@ BEGIN
 END
 $$;
 
+DROP TRIGGER IF EXISTS user_signup_notifications ON public.users;
+DROP TRIGGER IF EXISTS user_signup_notifications ON private.user_auth_links;
+CREATE TRIGGER user_signup_notifications
+    AFTER INSERT ON private.user_auth_links
+    FOR EACH ROW EXECUTE FUNCTION private.notify_new_user_signup();
+
 DROP TRIGGER IF EXISTS public_goal_notifications ON public.goals;
 CREATE TRIGGER public_goal_notifications
     AFTER INSERT OR UPDATE ON public.goals
@@ -165,6 +190,7 @@ END
 $$;
 
 REVOKE ALL ON FUNCTION private.broadcast_public_notification(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.notify_new_user_signup() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.notify_public_goal_activity() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.notify_public_step_activity() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.web_mark_notifications_read(BIGINT[]) FROM PUBLIC, anon;
